@@ -1,9 +1,12 @@
 use laravel::auth::Authenticated;
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::task;
 use laravel::validation::invalid;
+use serde_json::Map;
 
 use crate::models::{Device, DevicePolicy, User, Variable};
+use crate::mqtt::Commands;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -13,6 +16,7 @@ pub struct DesiredValue {
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
+    commands: Inject<Commands>,
     mut variable: Variable,
     Valid(input): Valid<DesiredValue>,
 ) -> laravel::Result<Redirect> {
@@ -27,10 +31,16 @@ pub async fn update(
     }
 
     update!(variable {
-        desired_value: Some(input.value),
+        desired_value: Some(input.value.clone()),
         desired_value_at: Some(laravel::now().timestamp()),
     })
     .await?;
+
+    let command = Map::from_iter([(variable.key.clone(), input.value)]);
+    task::background(async move {
+        commands.send(device.id, command).await;
+        Ok(())
+    })?;
 
     Ok(Redirect::back())
 }

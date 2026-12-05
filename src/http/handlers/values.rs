@@ -3,24 +3,11 @@ use laravel::model::update;
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::actions::record_values;
-use crate::models::{Device, Permission, Variable};
+use crate::actions::{pending_commands, record_values};
+use crate::models::Device;
 
 pub async fn index(Authenticated(mut device): Authenticated<Device>) -> laravel::Result<Json<Value>> {
-    let variables = device
-        .variables()
-        .filter(Variable::permission.eq(Permission::ReadWrite))
-        .get()
-        .await?;
-
-    let pending: Map<String, Value> = variables
-        .iter()
-        .filter_map(|variable| {
-            variable
-                .pending_value()
-                .map(|value| (variable.key.clone(), value.clone()))
-        })
-        .collect();
+    let pending = pending_commands(&device).await?;
 
     update!(device {
         last_seen_at: Some(laravel::now().timestamp())

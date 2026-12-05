@@ -30,6 +30,73 @@ cargo run -- serve
 npm run dev               # in a second terminal
 ```
 
+## Devices over MQTT
+
+Devices can talk to WireFleet over MQTT 3.1.1 or 5.0 as well as HTTP. WireFleet runs its own
+broker, built on the reusable [`wirefleet-mqtt`](crates/mqtt) crate. Start it next to the web
+server (`npm run dev` already does):
+
+```sh
+cargo run -- mqtt:start
+```
+
+| | |
+| --- | --- |
+| Client ID and user name | The device ID |
+| Password | The device token |
+| Values | Publish a JSON object such as `{"temperature": 21.5}` to `devices/{id}/values`, QoS 0 or 1 |
+| Commands | Subscribe to `devices/{id}/commands`. Desired values of read & write variables arrive as JSON such as `{"relay": true}`, and pending ones right after subscribing |
+
+A device may only use its own two topics. MQTT 5.0 devices learn why values were refused from the
+PUBACK reason code (`0x99` invalid payload, `0x87` not authorized). The web application sends
+commands through the broker with a service account derived from `APP_KEY`, so run `mqtt:start` with
+the same `.env` as the server. The device page shows ready-to-use Mosquitto, Arduino and Pico W
+(C SDK) examples.
+
+To try it without hardware, use the Mosquitto clients:
+
+```sh
+mosquitto_pub -h localhost -i DEVICE_ID -u DEVICE_ID -P DEVICE_TOKEN \
+  -t devices/DEVICE_ID/values -q 1 -m '{"temperature": 21.5}'
+```
+
+### TLS and certificates
+
+Plain MQTT is for development. In production, keep it on loopback for WireFleet's own processes
+and give devices the TLS listener:
+
+```ini
+MQTT_SERVER_HOST=127.0.0.1
+MQTT_SERVER_TLS_PORT=8883
+MQTT_SERVER_TLS_CERT=storage/mqtt/server.pem
+MQTT_SERVER_TLS_KEY=storage/mqtt/server.key
+```
+
+- The broker offers TLS 1.3 and TLS 1.2 with forward-secret AEAD cipher suites only.
+- Prefer an ECDSA P-256 certificate: `ECDHE-ECDSA-AES128-GCM-SHA256` is the lightest suite for
+  microcontrollers, and Mbed TLS on the Pico W supports it out of the box.
+- The certificate must name the host devices connect to, as a DNS name or an IP address.
+- A publicly trusted certificate (such as Let's Encrypt) works with boards whose Wi-Fi module ships
+  root certificates, like Arduino's NINA modules. Other devices embed the CA certificate, such as
+  ISRG Root X1 or the CA of your lab.
+- On the Pico W, set `ALTCP_MBEDTLS_AUTHMODE` to `MBEDTLS_SSL_VERIFY_REQUIRED` and call
+  `mbedtls_ssl_set_hostname`; without them, lwIP accepts any certificate.
+
+For a lab, create your own certificate authority and a broker certificate for the names your
+devices use. Keep `ca.key` offline and never commit any of these files:
+
+```sh
+mkdir -p storage/mqtt && cd storage/mqtt
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1825 \
+  -keyout ca.key -out ca.pem -subj "/CN=WireFleet Lab CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout server.key -out server.csr -subj "/CN=wirefleet.local"
+printf "subjectAltName=DNS:wirefleet.local,IP:192.168.1.50\nextendedKeyUsage=serverAuth\n" > server.ext
+openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 397 \
+  -extfile server.ext -out server.pem
+```
+
 ## Development
 
 ```sh

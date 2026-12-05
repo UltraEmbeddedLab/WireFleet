@@ -27,6 +27,12 @@ export interface Device {
     updated_at: string;
 }
 
+/** The ports devices reach the MQTT broker on; `tls_port` is null until TLS is configured. */
+export interface MqttEndpoint {
+    port: number;
+    tls_port: number | null;
+}
+
 export type ValueType = 'boolean' | 'integer' | 'float' | 'string';
 
 export type Permission = 'read_only' | 'read_write';

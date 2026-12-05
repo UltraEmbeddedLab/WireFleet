@@ -1,0 +1,273 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::{Map, Value};
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+use wirefleet_mqtt::Error;
+use wirefleet_mqtt::broker::{Broker, Config};
+use wirefleet_mqtt::client::{Client, Event, Events};
+use wirefleet_mqtt::packet::{Connect, ProtocolVersion, Publish, QoS, ReasonCode, Subscription};
+
+use app::models::{Device, Permission, ValueType, Variable};
+use app::mqtt::{Commands, Gateway, commands_topic, values_topic};
+
+const TOKEN: &str = "wfd_mqtt-token";
+const OTHER_TOKEN: &str = "wfd_other-token";
+const V311: ProtocolVersion = ProtocolVersion::V311;
+const V5: ProtocolVersion = ProtocolVersion::V5;
+
+struct Setup {
+    device: Device,
+    temperature: Variable,
+    relay: Variable,
+    other: Device,
+}
+
+async fn setup() -> laravel::Result<Setup> {
+    let device = create!(Device::factory() { token_hash: Device::hash_token(TOKEN) }).await?;
+    let temperature = create!(Variable::factory() {
+        device: &device,
+        key: "temperature",
+        value_type: ValueType::Float,
+    })
+    .await?;
+    let relay = create!(Variable::factory() {
+        device: &device,
+        key: "relay",
+        value_type: ValueType::Boolean,
+        permission: Permission::ReadWrite,
+    })
+    .await?;
+    let other = create!(Device::factory() { token_hash: Device::hash_token(OTHER_TOKEN) }).await?;
+
+    Ok(Setup {
+        device,
+        temperature,
+        relay,
+        other,
+    })
+}
+
+async fn start_broker(app: &Application) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let broker = Broker::new(Config::default(), Gateway::new(app.clone()));
+    tokio::spawn(async move { broker.serve(listener).await });
+
+    address
+}
+
+fn as_device(protocol: ProtocolVersion, device: &Device, token: &str) -> Connect {
+    Connect {
+        username: Some(device.id.to_string()),
+        password: Some(token.to_owned().into()),
+        ..Connect::new(protocol, device.id.to_string())
+    }
+}
+
+async fn connect_device(address: SocketAddr, protocol: ProtocolVersion, device: &Device) -> (Client, Events) {
+    Client::connect_tcp(address, as_device(protocol, device, TOKEN))
+        .await
+        .unwrap()
+}
+
+fn values(json: Value) -> Publish {
+    Publish {
+        qos: QoS::AtLeastOnce,
+        ..Publish::new("", json.to_string())
+    }
+}
+
+async fn next_message(events: &mut Events) -> Publish {
+    match timeout(Duration::from_secs(3), events.next()).await {
+        Ok(Some(Event::Message(publish))) => publish,
+        other => panic!("expected a message, got {other:?}"),
+    }
+}
+
+#[laravel::test]
+async fn devices_publish_values_over_mqtt(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device,
+        temperature,
+        relay,
+        ..
+    } = setup().await?;
+    let address = start_broker(&app).await;
+
+    for protocol in [V311, V5] {
+        let (client, _) = connect_device(address, protocol, &device).await;
+        let publish = Publish {
+            topic: values_topic(device.id),
+            ..values(json!({ "temperature": 21.5, "relay": true }))
+        };
+        client.publish(publish).await?;
+        client.disconnect().await?;
+    }
+
+    let temperature = Variable::find_or_fail(temperature.id).await?;
+    let relay = Variable::find_or_fail(relay.id).await?;
+    assert_eq!(temperature.last_value, Some(json!(21.5)));
+    assert_eq!(relay.last_value, Some(json!(true)));
+    assert_eq!(temperature.readings().count().await?, 2);
+    assert!(Device::find_or_fail(device.id).await?.last_seen_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn mqtt_5_devices_learn_why_their_values_were_rejected(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup().await?;
+    let address = start_broker(&app).await;
+    let (client, _) = connect_device(address, V5, &device).await;
+
+    for payload in [json!({ "unknown": 1 }), json!({ "temperature": "warm" }), json!([21.5])] {
+        let publish = Publish {
+            topic: values_topic(device.id),
+            ..values(payload)
+        };
+        assert!(matches!(
+            client.publish(publish).await,
+            Err(Error::Rejected(ReasonCode::PayloadFormatInvalid))
+        ));
+    }
+
+    assert_eq!(temperature.readings().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn devices_receive_pending_commands_when_they_subscribe(app: Application) -> laravel::Result<()> {
+    let Setup { device, relay, .. } = setup().await?;
+    let mut relay = relay;
+    update!(relay {
+        desired_value: Some(json!(true)),
+        desired_value_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    let address = start_broker(&app).await;
+    let (client, mut events) = connect_device(address, V311, &device).await;
+
+    let suback = client
+        .subscribe([Subscription::new(commands_topic(device.id), QoS::AtLeastOnce)])
+        .await?;
+
+    assert_eq!(suback.reasons, [ReasonCode::GrantedQoS1]);
+    let command = next_message(&mut events).await;
+    assert_eq!(command.qos, QoS::AtLeastOnce);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&command.payload)?,
+        json!({ "relay": true })
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_application_sends_commands_through_the_broker(app: Application) -> laravel::Result<()> {
+    let Setup { device, .. } = setup().await?;
+    let address = start_broker(&app).await;
+    let (client, mut events) = connect_device(address, V5, &device).await;
+    client
+        .subscribe([Subscription::new(commands_topic(device.id), QoS::AtLeastOnce)])
+        .await?;
+    let commands = Commands::new("127.0.0.1", address.port(), app.config().app.key.as_deref());
+
+    commands
+        .send(device.id, Map::from_iter([("relay".to_owned(), json!(false))]))
+        .await;
+
+    let command = next_message(&mut events).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&command.payload)?,
+        json!({ "relay": false })
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn devices_only_use_their_own_topics(app: Application) -> laravel::Result<()> {
+    let Setup { device, other, .. } = setup().await?;
+    let address = start_broker(&app).await;
+    let (client, _) = connect_device(address, V5, &device).await;
+
+    for filter in [
+        commands_topic(other.id),
+        "devices/#".to_owned(),
+        values_topic(device.id),
+    ] {
+        let suback = client.subscribe([Subscription::new(filter, QoS::AtMostOnce)]).await?;
+        assert_eq!(suback.reasons, [ReasonCode::NotAuthorized]);
+    }
+    for topic in [values_topic(other.id), commands_topic(device.id)] {
+        let publish = Publish {
+            topic,
+            ..values(json!({ "temperature": 1.0 }))
+        };
+        assert!(matches!(
+            client.publish(publish).await,
+            Err(Error::Rejected(ReasonCode::NotAuthorized))
+        ));
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn devices_connect_with_their_id_and_token(app: Application) -> laravel::Result<()> {
+    let Setup { device, .. } = setup().await?;
+    let address = start_broker(&app).await;
+
+    let refused = |connect: Connect| async move {
+        match Client::connect_tcp(address, connect).await {
+            Err(Error::ConnectionRefused(reason)) => reason,
+            other => panic!("expected a refused connection, got {:?}", other.map(|_| ())),
+        }
+    };
+
+    assert_eq!(
+        refused(as_device(V5, &device, "wfd_wrong")).await,
+        ReasonCode::BadUserNameOrPassword
+    );
+    assert_eq!(
+        refused(as_device(V5, &device, OTHER_TOKEN)).await,
+        ReasonCode::BadUserNameOrPassword
+    );
+    assert_eq!(
+        refused(Connect {
+            client_id: "someone-else".into(),
+            ..as_device(V5, &device, TOKEN)
+        })
+        .await,
+        ReasonCode::ClientIdentifierNotValid
+    );
+    assert_eq!(
+        refused(Connect {
+            username: None,
+            ..as_device(V5, &device, TOKEN)
+        })
+        .await,
+        ReasonCode::BadUserNameOrPassword
+    );
+    assert_eq!(
+        refused(Connect {
+            username: Some("wirefleet".into()),
+            ..as_device(V5, &device, TOKEN)
+        })
+        .await,
+        ReasonCode::ClientIdentifierNotValid
+    );
+
+    let (client, _) = connect_device(address, V311, &device).await;
+    assert!(client.is_connected());
+    assert!(Device::find_or_fail(device.id).await?.last_seen_at.is_some());
+
+    Ok(())
+}

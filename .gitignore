@@ -33,6 +33,7 @@
 /certs/
 /secrets/
 /storage/*.key
+/storage/mqtt/
 
 # MQTT broker credentials and ACL files generated locally
 mosquitto.passwd

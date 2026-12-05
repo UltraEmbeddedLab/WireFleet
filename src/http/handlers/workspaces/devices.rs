@@ -1,9 +1,12 @@
 use laravel::auth::Authenticated;
+use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::config::mqtt::Mqtt;
 use crate::models::{Device, DevicePolicy, User, Variable, Workspace, WorkspacePolicy};
+use crate::mqtt::Endpoint;
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -30,7 +33,7 @@ pub async fn create(Authenticated(user): Authenticated<User>, workspace: Workspa
     Ok(inertia::render("devices/Create", props! { workspace }))
 }
 
-pub async fn store(workspace: Workspace, Valid(input): Valid<NewDevice>) -> laravel::Result<Page> {
+pub async fn store(workspace: Workspace, mqtt: Section<Mqtt>, Valid(input): Valid<NewDevice>) -> laravel::Result<Page> {
     let token = Device::generate_token();
     let device = create!(workspace.devices() {
         name: &input.name,
@@ -41,11 +44,22 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewDevice>) -> lara
     // Rendered directly instead of flashed so the plaintext token never touches the session store...
     Ok(inertia::render(
         "devices/Show",
-        props! { device, workspace, "variables" => Vec::<Variable>::new(), "canManage" => true, token },
+        props! {
+            device,
+            workspace,
+            "variables" => Vec::<Variable>::new(),
+            "canManage" => true,
+            token,
+            "mqtt" => Endpoint::from(&*mqtt),
+        },
     ))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, device: Device) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    mqtt: Section<Mqtt>,
+    device: Device,
+) -> laravel::Result<Page> {
     user.authorize(DevicePolicy::view, &device).await?;
 
     let workspace = Workspace::find_or_fail(device.workspace_id).await?;
@@ -54,7 +68,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, device: Device) -> l
 
     Ok(inertia::render(
         "devices/Show",
-        props! { device, workspace, variables, "canManage" => can_manage },
+        props! { device, workspace, variables, "canManage" => can_manage, "mqtt" => Endpoint::from(&*mqtt) },
     ))
 }
 

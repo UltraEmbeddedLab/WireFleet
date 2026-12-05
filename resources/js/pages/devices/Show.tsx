@@ -24,7 +24,7 @@ import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import AppLayout from '@/layouts/AppLayout';
-import type { Device, Permission, ValueType, Variable, Workspace } from '@/types';
+import type { Device, MqttEndpoint, Permission, ValueType, Variable, Workspace } from '@/types';
 
 interface Props {
     device: Device;
@@ -32,6 +32,7 @@ interface Props {
     variables: Variable[];
     canManage: boolean;
     token?: string;
+    mqtt: MqttEndpoint;
 }
 
 const valueTypes: Record<ValueType, { label: string; icon: LucideIcon }> = {
@@ -46,7 +47,7 @@ const permissions: Record<Permission, { label: string; icon: LucideIcon }> = {
     read_write: { label: 'Read & write', icon: ArrowLeftRight },
 };
 
-export default function Show({ device, workspace, variables, canManage, token }: Props) {
+export default function Show({ device, workspace, variables, canManage, token, mqtt }: Props) {
     return (
         <AppLayout
             title={device.name}
@@ -86,7 +87,7 @@ export default function Show({ device, workspace, variables, canManage, token }:
                 {canManage && <NewVariableForm device={device} />}
             </section>
 
-            <ConnectDevice variables={variables} />
+            <ConnectDevice device={device} variables={variables} mqtt={mqtt} />
 
             {canManage && !token && (
                 <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-5">
