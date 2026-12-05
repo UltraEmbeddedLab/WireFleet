@@ -4,6 +4,7 @@ import {
     Boxes,
     CalendarClock,
     ChevronRight,
+    CopyPlus,
     Cpu,
     LayoutDashboard,
     LayoutGrid,
@@ -120,6 +121,13 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                         active={url.includes('/devices')}
                                     >
                                         Devices
+                                    </NavItem>
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/templates`}
+                                        icon={CopyPlus}
+                                        active={url.includes('/templates')}
+                                    >
+                                        Templates
                                     </NavItem>
                                     <NavItem
                                         href={`/workspaces/${workspace.id}/dashboards`}

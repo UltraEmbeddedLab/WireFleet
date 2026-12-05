@@ -92,6 +92,17 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 
   -extfile server.ext -out server.pem
 ```
 
+## Templates
+
+A template holds the variables of a kind of device, such as a greenhouse sensor, so every board of a
+fleet gets them. Start one from a device you already set up, or add its variables yourself, then
+pick it when you add a device. Each device still gets its own ID and token.
+
+- A variable added to a template is added to every device made from it, unless the device already
+  has a variable with that key.
+- A variable removed from a template, or a deleted template, leaves the devices' variables and
+  readings in place.
+
 ## Triggers
 
 A trigger alerts by email, by webhook, or both, when a variable's value is above, below or equal to

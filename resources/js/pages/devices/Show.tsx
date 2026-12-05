@@ -1,22 +1,5 @@
 import { Form, Link } from '@inertiajs/react';
-import {
-    ArrowLeftRight,
-    Check,
-    Copy,
-    Eye,
-    Gauge,
-    Hash,
-    KeyRound,
-    Pencil,
-    Plus,
-    RefreshCw,
-    ToggleRight,
-    Trash2,
-    Type,
-    Variable as VariableIcon,
-    X,
-    type LucideIcon,
-} from 'lucide-react';
+import { Check, Copy, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableIcon, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
@@ -26,12 +9,14 @@ import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
+import { Badge, NewVariableForm, permissions, valueTypes } from '@/components/variables';
 import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
-import type { Device, MqttEndpoint, Permission, ValueType, Variable, Workspace } from '@/types';
+import type { Device, MqttEndpoint, Template, Variable, Workspace } from '@/types';
 
 interface Props {
     device: Device;
+    template?: Template | null;
     workspace: Workspace;
     variables: Variable[];
     canManage: boolean;
@@ -39,19 +24,7 @@ interface Props {
     mqtt: MqttEndpoint;
 }
 
-const valueTypes: Record<ValueType, { label: string; icon: LucideIcon }> = {
-    boolean: { label: 'Boolean', icon: ToggleRight },
-    integer: { label: 'Integer', icon: Hash },
-    float: { label: 'Float', icon: Gauge },
-    string: { label: 'String', icon: Type },
-};
-
-const permissions: Record<Permission, { label: string; icon: LucideIcon }> = {
-    read_only: { label: 'Read only', icon: Eye },
-    read_write: { label: 'Read & write', icon: ArrowLeftRight },
-};
-
-export default function Show({ device, workspace, variables, canManage, token, mqtt }: Props) {
+export default function Show({ device, template, workspace, variables, canManage, token, mqtt }: Props) {
     useLiveUpdates(workspace.id, ['device', 'variables'], device.id);
 
     return (
@@ -69,7 +42,10 @@ export default function Show({ device, workspace, variables, canManage, token, m
                     label="Last seen"
                     value={device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : 'Never'}
                 />
-                <Detail label="Created" value={new Date(device.created_at).toLocaleString()} />
+                <Detail
+                    label={template ? 'Template' : 'Created'}
+                    value={template ? template.name : new Date(device.created_at).toLocaleString()}
+                />
             </dl>
 
             <section className="flex flex-col gap-4">
@@ -90,7 +66,7 @@ export default function Show({ device, workspace, variables, canManage, token, m
                     <VariableTable variables={variables} canManage={canManage} />
                 )}
 
-                {canManage && <NewVariableForm device={device} />}
+                {canManage && <NewVariableForm action={`/devices/${device.id}/variables`} />}
             </section>
 
             <ConnectDevice device={device} variables={variables} mqtt={mqtt} />
@@ -331,99 +307,6 @@ function EditVariableForm({ variable, onClose }: { variable: Variable; onClose: 
     );
 }
 
-function NewVariableForm({ device }: { device: Device }) {
-    const [name, setName] = useState('');
-    const [key, setKey] = useState('');
-    const [keyEdited, setKeyEdited] = useState(false);
-
-    const reset = () => {
-        setName('');
-        setKey('');
-        setKeyEdited(false);
-    };
-
-    return (
-        <Form
-            action={`/devices/${device.id}/variables`}
-            method="post"
-            autoComplete="off"
-            resetOnSuccess
-            onSuccess={reset}
-            className="flex flex-col gap-5 rounded-xl border border-zinc-200 bg-white p-6 shadow-xs"
-        >
-            {({ errors, processing }) => (
-                <>
-                    <h3 className="flex items-center gap-2 font-semibold">
-                        <Plus className="size-4 text-emerald-600" />
-                        Add a variable
-                    </h3>
-                    <div className="grid gap-5 sm:grid-cols-2">
-                        <TextField
-                            label="Name"
-                            name="name"
-                            placeholder="Temperature"
-                            value={name}
-                            onChange={(event) => {
-                                setName(event.target.value);
-                                if (!keyEdited) setKey(toKey(event.target.value));
-                            }}
-                            required
-                            error={errors.name}
-                        />
-                        <TextField
-                            label="Key"
-                            name="key"
-                            placeholder="temperature"
-                            value={key}
-                            onChange={(event) => {
-                                setKey(event.target.value);
-                                setKeyEdited(true);
-                            }}
-                            className="font-mono"
-                            required
-                            error={errors.key}
-                        />
-                        <SelectField
-                            label="Type"
-                            name="value_type"
-                            defaultValue="float"
-                            options={Object.entries(valueTypes).map(([value, { label }]) => ({ value, label }))}
-                            error={errors.value_type}
-                        />
-                        <SelectField
-                            label="Access"
-                            name="permission"
-                            defaultValue="read_only"
-                            options={Object.entries(permissions).map(([value, { label }]) => ({ value, label }))}
-                            error={errors.permission}
-                        />
-                        <TextField label="Unit (optional)" name="unit" placeholder="°C" error={errors.unit} />
-                    </div>
-                    <p className="text-xs text-zinc-500">
-                        Read only: the device reports the value. Read &amp; write: the dashboard can also send values to
-                        the device.
-                    </p>
-                    <div className="flex justify-end">
-                        <PrimaryButton type="submit" disabled={processing}>
-                            Add variable
-                        </PrimaryButton>
-                    </div>
-                </>
-            )}
-        </Form>
-    );
-}
-
-function toKey(name: string) {
-    return name
-        .normalize('NFKD')
-        .replace(/[̀-ͯ]/g, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^[^a-z]+|_+$/g, '')
-        .slice(0, 64);
-}
-
 function Credentials({ device, token }: { device: Device; token: string }) {
     const [saved, setSaved] = useState(false);
 
@@ -490,15 +373,6 @@ function Secret({ label, value }: { label: string; value: string }) {
                 </button>
             </div>
         </div>
-    );
-}
-
-function Badge({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
-    return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-zinc-700">
-            <Icon className="size-3.5 text-zinc-500" />
-            {children}
-        </span>
     );
 }
 

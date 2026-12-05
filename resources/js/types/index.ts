@@ -21,6 +21,7 @@ export interface Workspace {
 export interface Device {
     id: string;
     workspace_id: number;
+    template_id: number | null;
     name: string;
     last_seen_at: string | null;
     created_at: string;
@@ -124,4 +125,24 @@ export interface Schedule {
     last_run_at: string | null;
     created_at: string;
     updated_at: string;
+}
+
+export interface TemplateVariable {
+    id: number;
+    template_id: number;
+    name: string;
+    key: string;
+    value_type: ValueType;
+    permission: Permission;
+    unit: string | null;
+}
+
+/** The variables of a kind of device, which the devices made from it get. */
+export interface Template {
+    id: number;
+    workspace_id: number;
+    name: string;
+    created_at: string;
+    updated_at: string;
+    variables?: TemplateVariable[];
 }

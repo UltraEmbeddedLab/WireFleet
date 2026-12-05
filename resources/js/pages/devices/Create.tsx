@@ -2,15 +2,17 @@ import { Form } from '@inertiajs/react';
 import { Info } from 'lucide-react';
 
 import PrimaryButton from '@/components/PrimaryButton';
+import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import AppLayout from '@/layouts/AppLayout';
-import type { Workspace } from '@/types';
+import type { Template, Workspace } from '@/types';
 
 interface Props {
     workspace: Workspace;
+    templates: Template[];
 }
 
-export default function Create({ workspace }: Props) {
+export default function Create({ workspace, templates }: Props) {
     return (
         <AppLayout
             title="Add a device"
@@ -34,6 +36,21 @@ export default function Create({ workspace }: Props) {
                                 autoFocus
                                 error={errors.name}
                             />
+                            {templates.length > 0 && (
+                                <SelectField
+                                    label="Template (optional)"
+                                    name="template_id"
+                                    defaultValue=""
+                                    options={[
+                                        { value: '', label: 'None — add variables yourself' },
+                                        ...templates.map((template) => ({
+                                            value: template.id.toString(),
+                                            label: template.name,
+                                        })),
+                                    ]}
+                                    error={errors.template_id}
+                                />
+                            )}
                             <div className="flex justify-end">
                                 <PrimaryButton type="submit" disabled={processing}>
                                     Create device

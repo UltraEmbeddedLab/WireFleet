@@ -4,8 +4,8 @@ use laravel::prelude::*;
 use laravel::routing::resource;
 
 use crate::http::handlers::{
-    dashboard, dashboards, devices, new_password, password_reset_link, registration, schedules, session, triggers,
-    variables, welcome, workspaces,
+    dashboard, dashboards, devices, new_password, password_reset_link, registration, schedules, session, templates,
+    triggers, variables, welcome, workspaces,
 };
 
 pub fn routes(route: &mut Router) {
@@ -36,6 +36,8 @@ pub fn routes(route: &mut Router) {
         resource!(triggers::activation).single();
         resource!(workspaces::schedules).shallow();
         resource!(schedules::activation).single();
+        resource!(workspaces::templates).shallow();
+        resource!(templates::template_variables).shallow();
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();
     });

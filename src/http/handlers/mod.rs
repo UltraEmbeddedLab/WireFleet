@@ -6,6 +6,7 @@ pub mod password_reset_link;
 pub mod registration;
 pub mod schedules;
 pub mod session;
+pub mod templates;
 pub mod triggers;
 pub mod values;
 pub mod variables;

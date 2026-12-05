@@ -11,6 +11,8 @@ use crate::models::{User, Variable, Workspace, WorkspaceRole};
 pub struct Device {
     pub id: Uuid,
     pub workspace_id: u64,
+    /// The template the device was created from, which gives it the template's new variables.
+    pub template_id: Option<u64>,
     pub name: String,
     #[serde(skip)]
     pub token_hash: String,

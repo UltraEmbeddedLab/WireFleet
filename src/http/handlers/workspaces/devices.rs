@@ -3,10 +3,11 @@ use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::validation::invalid;
 
 use crate::config::mqtt::Mqtt;
 use crate::live;
-use crate::models::{Device, DevicePolicy, User, Variable, Workspace, WorkspacePolicy};
+use crate::models::{Device, DevicePolicy, Template, User, Variable, Workspace, WorkspacePolicy};
 use crate::mqtt::{Endpoint, Server};
 
 #[laravel::input]
@@ -14,6 +15,8 @@ use crate::mqtt::{Endpoint, Server};
 pub struct NewDevice {
     #[validate(required, max_length(255))]
     name: String,
+    /// A template of the workspace whose variables the device gets.
+    template_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -38,16 +41,37 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
 pub async fn create(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
     user.authorize(WorkspacePolicy::manage, &workspace).await?;
 
-    Ok(inertia::render("devices/Create", props! { workspace }))
+    let templates = workspace.templates().order_by(Template::name.asc()).get().await?;
+
+    Ok(inertia::render("devices/Create", props! { workspace, templates }))
 }
 
 pub async fn store(workspace: Workspace, mqtt: Section<Mqtt>, Valid(input): Valid<NewDevice>) -> laravel::Result<Page> {
+    let template = match input.template_id {
+        Some(template_id) => {
+            let template = Template::find(template_id)
+                .await?
+                .filter(|template| template.workspace_id == workspace.id);
+            if template.is_none() {
+                invalid!(template_id => "The selected template is invalid.");
+            }
+            template
+        }
+        None => None,
+    };
+
     let token = Device::generate_token();
     let device = create!(workspace.devices() {
         name: &input.name,
         token_hash: Device::hash_token(&token),
+        template_id: template.as_ref().map(|template| template.id),
     })
     .await?;
+    if let Some(template) = template {
+        for variable in template.variables().get().await? {
+            variable.add_to(&device).await?;
+        }
+    }
 
     page(device, true, Some(token), &mqtt).await
 }
@@ -68,10 +92,21 @@ pub async fn show(
 pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt: &Mqtt) -> laravel::Result<Page> {
     let workspace = Workspace::find_or_fail(device.workspace_id).await?;
     let variables = device.variables().order_by(Variable::key.asc()).get().await?;
+    let template = match device.template_id {
+        Some(template_id) => Template::find(template_id).await?,
+        None => None,
+    };
 
     let page = inertia::render(
         "devices/Show",
-        props! { device, workspace, variables, "canManage" => can_manage, "mqtt" => Endpoint::from(mqtt) },
+        props! {
+            device,
+            workspace,
+            variables,
+            template,
+            "canManage" => can_manage,
+            "mqtt" => Endpoint::from(mqtt),
+        },
     );
 
     Ok(match token {
