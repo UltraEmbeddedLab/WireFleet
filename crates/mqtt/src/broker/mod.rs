@@ -8,7 +8,7 @@ mod connection;
 mod session;
 mod subscriptions;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
@@ -236,6 +236,13 @@ impl<H: Handler> Broker<H> {
             .collect()
     }
 
+    /// Disconnects a client and ends its session, such as when its credentials were revoked. MQTT
+    /// 5.0 clients learn the reason: administrative action. Returns whether the client had a
+    /// session.
+    pub fn disconnect(&self, client_id: &str) -> bool {
+        self.lock().disconnect(client_id)
+    }
+
     /// Stops accepting connections and disconnects every client.
     pub fn shutdown(&self) {
         self.inner.shutdown.send_replace(true);
@@ -360,6 +367,8 @@ struct State {
     sessions: HashMap<String, Session>,
     subscriptions: SubscriptionTree,
     retained: HashMap<String, Retained>,
+    /// Connections the application disconnected, until they notice.
+    disconnected: HashSet<u64>,
 }
 
 impl State {
@@ -369,6 +378,28 @@ impl State {
             sessions: HashMap::new(),
             subscriptions: SubscriptionTree::default(),
             retained: HashMap::new(),
+            disconnected: HashSet::new(),
+        }
+    }
+
+    fn disconnect(&mut self, client_id: &str) -> bool {
+        let Some(session) = self.sessions.get_mut(client_id) else {
+            return false;
+        };
+        if let Some(wake) = session.wake.take() {
+            self.disconnected.insert(session.owner);
+            wake.notify_one();
+        }
+        self.end_session(client_id);
+        true
+    }
+
+    /// Why a connection lost its session: the application disconnected it, or another connection
+    /// took the session over.
+    fn lost(&mut self, connection_id: u64) -> ReasonCode {
+        match self.disconnected.remove(&connection_id) {
+            true => ReasonCode::AdministrativeAction,
+            false => ReasonCode::SessionTakenOver,
         }
     }
 
@@ -420,6 +451,7 @@ impl State {
     /// delay, or not at all if a new connection resumed the session first [MQTT-3.1.2-8].
     fn detach(&mut self, client_id: &str, connection_id: u64, incarnation: u64, will: Option<LastWill>) {
         let now = Instant::now();
+        self.disconnected.remove(&connection_id);
         let Some(session) = self.sessions.get_mut(client_id) else {
             if let Some(will) = will {
                 self.publish_will(will.publish, client_id);

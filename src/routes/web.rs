@@ -29,6 +29,7 @@ pub fn routes(route: &mut Router) {
         route.post("/logout", session::destroy);
         resource!(workspaces::devices).shallow();
         resource!(devices::variables).shallow();
+        resource!(devices::token).single();
         resource!(workspaces::dashboards).shallow();
         resource!(workspaces::live).single();
         resource!(workspaces::triggers).shallow();

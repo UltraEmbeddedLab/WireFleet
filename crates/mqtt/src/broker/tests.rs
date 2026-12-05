@@ -604,6 +604,20 @@ async fn a_new_connection_takes_the_session_over() {
 }
 
 #[tokio::test]
+async fn the_application_disconnects_clients_and_ends_their_sessions() {
+    let (broker, address) = broker().await;
+    let mut device = TestClient::connected_with(address, persistent(V5, "device")).await;
+    device.subscribe("commands", QoS::AtLeastOnce).await;
+
+    assert!(broker.disconnect("device"));
+
+    device.assert_disconnected(ReasonCode::AdministrativeAction).await;
+    let (_device, connack) = TestClient::connect(address, persistent(V5, "device")).await;
+    assert!(!connack.session_present);
+    assert!(!broker.disconnect("unknown"));
+}
+
+#[tokio::test]
 async fn closes_connections_that_stay_silent_beyond_the_keep_alive() {
     let (_broker, address) = broker().await;
     let mut connect = Connect::new(V5, "sleepy");

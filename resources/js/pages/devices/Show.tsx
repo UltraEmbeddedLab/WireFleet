@@ -7,11 +7,14 @@ import {
     Gauge,
     Hash,
     KeyRound,
+    Pencil,
     Plus,
+    RefreshCw,
     ToggleRight,
     Trash2,
     Type,
     Variable as VariableIcon,
+    X,
     type LucideIcon,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -92,31 +95,108 @@ export default function Show({ device, workspace, variables, canManage, token, m
 
             <ConnectDevice device={device} variables={variables} mqtt={mqtt} />
 
-            {canManage && !token && (
-                <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-5">
-                    <div className="flex flex-col gap-0.5">
-                        <h2 className="font-semibold">Delete device</h2>
-                        <p className="text-sm text-zinc-500">
-                            Its variables are removed and its credentials stop working immediately.
-                        </p>
-                    </div>
-                    <Link
-                        href={`/devices/${device.id}`}
-                        method="delete"
-                        as="button"
-                        onBefore={() => confirm(`Delete ${device.name}? This cannot be undone.`)}
-                        className="inline-flex h-10 items-center gap-2 rounded-lg border border-red-200 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-50"
-                    >
-                        <Trash2 className="size-4" />
-                        Delete device
-                    </Link>
-                </section>
-            )}
+            {canManage && !token && <DeviceSettings device={device} />}
         </AppLayout>
     );
 }
 
+function DeviceSettings({ device }: { device: Device }) {
+    return (
+        <section className="flex flex-col gap-4">
+            <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
+
+            <Form
+                action={`/devices/${device.id}`}
+                method="put"
+                autoComplete="off"
+                options={{ preserveScroll: true }}
+                className="flex flex-wrap items-end gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-xs"
+            >
+                {({ errors, processing }) => (
+                    <>
+                        <div className="min-w-64 flex-1">
+                            <TextField
+                                label="Name"
+                                name="name"
+                                defaultValue={device.name}
+                                required
+                                error={errors.name}
+                            />
+                        </div>
+                        <PrimaryButton type="submit" disabled={processing}>
+                            Rename
+                        </PrimaryButton>
+                    </>
+                )}
+            </Form>
+
+            <SettingRow
+                title="Replace the token"
+                description="When a token leaked or you hand the device to someone else. The old token stops working at once, also for a connection the device already has open, so reprogram the device with the new one."
+            >
+                <Link
+                    href={`/devices/${device.id}/token`}
+                    method="put"
+                    as="button"
+                    onBefore={() =>
+                        confirm(
+                            `Replace the token of ${device.name}? The device stays offline until it gets the new one.`,
+                        )
+                    }
+                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-200 px-4 text-sm font-semibold transition hover:bg-zinc-50"
+                >
+                    <RefreshCw className="size-4" />
+                    Replace token
+                </Link>
+            </SettingRow>
+
+            <SettingRow
+                title="Delete device"
+                description="Its variables, readings and triggers are removed and its credentials stop working immediately."
+                danger
+            >
+                <Link
+                    href={`/devices/${device.id}`}
+                    method="delete"
+                    as="button"
+                    onBefore={() => confirm(`Delete ${device.name}? This cannot be undone.`)}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-red-200 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+                >
+                    <Trash2 className="size-4" />
+                    Delete device
+                </Link>
+            </SettingRow>
+        </section>
+    );
+}
+
+function SettingRow({
+    title,
+    description,
+    danger = false,
+    children,
+}: {
+    title: string;
+    description: string;
+    danger?: boolean;
+    children: ReactNode;
+}) {
+    return (
+        <div
+            className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-white p-5 ${danger ? 'border-red-200' : 'border-zinc-200 shadow-xs'}`}
+        >
+            <div className="flex max-w-xl flex-col gap-0.5">
+                <h3 className="font-semibold">{title}</h3>
+                <p className="text-sm text-zinc-500">{description}</p>
+            </div>
+            {children}
+        </div>
+    );
+}
+
 function VariableTable({ variables, canManage }: { variables: Variable[]; canManage: boolean }) {
+    const [editing, setEditing] = useState<number | null>(null);
+
     return (
         <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-xs">
             <table className="w-full text-left text-sm">
@@ -133,6 +213,16 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                     {variables.map((variable) => {
                         const type = valueTypes[variable.value_type];
                         const permission = permissions[variable.permission];
+
+                        if (editing === variable.id) {
+                            return (
+                                <tr key={variable.id}>
+                                    <td colSpan={5} className="px-5 py-4">
+                                        <EditVariableForm variable={variable} onClose={() => setEditing(null)} />
+                                    </td>
+                                </tr>
+                            );
+                        }
 
                         return (
                             <tr key={variable.id} className="align-middle">
@@ -156,7 +246,16 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                     <PendingNote variable={variable} />
                                 </td>
                                 {canManage && (
-                                    <td className="px-5 py-3 text-right">
+                                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                                        <button
+                                            type="button"
+                                            onClick={() => setEditing(variable.id)}
+                                            className="rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                            aria-label={`Edit ${variable.key}`}
+                                            title="Edit variable"
+                                        >
+                                            <Pencil className="size-4" />
+                                        </button>
                                         <Link
                                             href={`/variables/${variable.id}`}
                                             method="delete"
@@ -176,6 +275,59 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                 </tbody>
             </table>
         </div>
+    );
+}
+
+function EditVariableForm({ variable, onClose }: { variable: Variable; onClose: () => void }) {
+    return (
+        <Form
+            action={`/variables/${variable.id}`}
+            method="put"
+            autoComplete="off"
+            options={{ preserveScroll: true }}
+            onSuccess={onClose}
+            className="flex flex-col gap-4"
+        >
+            {({ errors, processing }) => (
+                <>
+                    <div className="flex items-center justify-between gap-4">
+                        <p className="text-sm text-zinc-500">
+                            Editing <code className="font-mono text-zinc-700">{variable.key}</code>. The key and type
+                            stay: the firmware sends the key, and stored readings have the type.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            aria-label="Cancel"
+                        >
+                            <X className="size-4" />
+                        </button>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                        <TextField label="Name" name="name" defaultValue={variable.name} required error={errors.name} />
+                        <SelectField
+                            label="Access"
+                            name="permission"
+                            defaultValue={variable.permission}
+                            options={Object.entries(permissions).map(([value, { label }]) => ({ value, label }))}
+                            error={errors.permission}
+                        />
+                        <TextField
+                            label="Unit (optional)"
+                            name="unit"
+                            defaultValue={variable.unit ?? ''}
+                            error={errors.unit}
+                        />
+                    </div>
+                    <div className="flex justify-end">
+                        <PrimaryButton type="submit" disabled={processing}>
+                            Save
+                        </PrimaryButton>
+                    </div>
+                </>
+            )}
+        </Form>
     );
 }
 
@@ -282,7 +434,7 @@ function Credentials({ device, token }: { device: Device; token: string }) {
                 <div className="flex flex-col gap-1">
                     <h2 className="font-semibold text-amber-900">Save your device credentials</h2>
                     <p className="text-sm text-amber-800">
-                        The token is shown only once. If you lose it, you will have to create the device again.
+                        The token is shown only once. If you lose it, replace it in the settings below the variables.
                     </p>
                 </div>
             </div>

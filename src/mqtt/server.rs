@@ -104,6 +104,14 @@ impl Server {
             warn!(%device_id, %error, "could not send a command over MQTT");
         }
     }
+
+    /// Closes a device's connection right away, such as after its token changed or it was deleted,
+    /// since the broker checks credentials only when a device connects.
+    pub fn disconnect(&self, device_id: Uuid) {
+        if let Some(broker) = self.broker.get() {
+            broker.disconnect(&device_id.to_string());
+        }
+    }
 }
 
 fn broker_config() -> Config {

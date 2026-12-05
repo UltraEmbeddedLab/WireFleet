@@ -1,7 +1,7 @@
-use laravel::model::joined;
+use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 
-use app::models::{Device, Membership, User, Variable, Workspace, WorkspaceRole};
+use app::models::{Device, Membership, Permission, User, ValueType, Variable, Workspace, WorkspaceRole};
 
 async fn device_with_member(role: WorkspaceRole) -> laravel::Result<(User, Device)> {
     let user = User::factory().create().await?;
@@ -116,6 +116,11 @@ async fn members_cannot_change_variables(app: Application) -> laravel::Result<()
         .form(temperature())
         .await
         .assert_forbidden();
+    app.put(format!("/variables/{}", variable.id))
+        .acting_as(&user)
+        .form([("name", "Renamed"), ("permission", "read_only")])
+        .await
+        .assert_forbidden();
     app.delete(format!("/variables/{}", variable.id))
         .acting_as(&user)
         .await
@@ -157,6 +162,40 @@ async fn owners_delete_variables(app: Application) -> laravel::Result<()> {
         .assert_redirect_to(format!("/devices/{}", device.id));
 
     app.assert_model_missing(&variable).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_edit_variables_but_not_their_key_or_type(app: Application) -> laravel::Result<()> {
+    let (user, device) = device_with_member(WorkspaceRole::Admin).await?;
+    let variable = create!(Variable::factory() {
+        device: &device,
+        key: "relay",
+        value_type: ValueType::Boolean,
+        permission: Permission::ReadWrite,
+        desired_value: Some(json!(true)),
+    })
+    .await?;
+
+    app.put(format!("/variables/{}", variable.id))
+        .acting_as(&user)
+        .form([
+            ("name", "Pump"),
+            ("permission", "read_only"),
+            ("unit", ""),
+            ("key", "pump"),
+            ("value_type", "float"),
+        ])
+        .await
+        .assert_redirect_to(format!("/devices/{}", device.id));
+
+    let edited = Variable::find_or_fail(variable.id).await?;
+    assert_eq!(edited.name, "Pump");
+    assert_eq!(edited.permission, Permission::ReadOnly);
+    assert_eq!(edited.key, "relay");
+    assert_eq!(edited.value_type, ValueType::Boolean);
+    assert_eq!(edited.desired_value, None, "read only variables take no commands");
 
     Ok(())
 }

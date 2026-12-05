@@ -1,4 +1,4 @@
-use laravel::model::joined;
+use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
 
 use app::models::{Device, Membership, User, Workspace, WorkspaceRole};
@@ -147,6 +147,71 @@ async fn owners_delete_devices(app: Application) -> laravel::Result<()> {
         .assert_redirect_to(format!("/workspaces/{}/devices", workspace.id));
 
     app.assert_model_missing(&device).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_rename_devices(app: Application) -> laravel::Result<()> {
+    let (admin, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let device = Device::factory().for_(Device::workspace, &workspace).create().await?;
+
+    app.put(format!("/devices/{}", device.id))
+        .acting_as(&admin)
+        .form([("name", "Greenhouse")])
+        .await
+        .assert_redirect_to(format!("/devices/{}", device.id));
+    app.put(format!("/devices/{}", device.id))
+        .acting_as(&admin)
+        .form([("name", "")])
+        .await
+        .assert_invalid(&["name"]);
+
+    assert_eq!(Device::find_or_fail(device.id).await?.name, "Greenhouse");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_token_replaces_the_old_one_at_once(app: Application) -> laravel::Result<()> {
+    let (admin, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let old_token = Device::generate_token();
+    let device = create!(Device::factory() {
+        workspace: &workspace,
+        token_hash: Device::hash_token(&old_token),
+    })
+    .await?;
+
+    let page = app.put(format!("/devices/{}/token", device.id)).acting_as(&admin).await;
+    page.assert_ok().assert_inertia().component("devices/Show").has("token");
+
+    app.get("/api/v1/values")
+        .header("authorization", format!("Bearer {old_token}"))
+        .await
+        .assert_unauthorized();
+    assert_ne!(Device::find_or_fail(device.id).await?.token_hash, device.token_hash);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_cannot_rename_devices_or_replace_tokens(app: Application) -> laravel::Result<()> {
+    let (member, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
+    let device = Device::factory().for_(Device::workspace, &workspace).create().await?;
+
+    app.put(format!("/devices/{}", device.id))
+        .acting_as(&member)
+        .form([("name", "Mine now")])
+        .await
+        .assert_forbidden();
+    app.put(format!("/devices/{}/token", device.id))
+        .acting_as(&member)
+        .await
+        .assert_forbidden();
+
+    let unchanged = Device::find_or_fail(device.id).await?;
+    assert_eq!(unchanged.name, device.name);
+    assert_eq!(unchanged.token_hash, device.token_hash);
 
     Ok(())
 }

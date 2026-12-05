@@ -281,3 +281,62 @@ async fn devices_connect_with_their_id_and_token(app: Application) -> laravel::R
 
     Ok(())
 }
+
+#[laravel::test]
+async fn devices_lose_their_connection_when_their_token_changes_or_they_are_deleted(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let workspace = Workspace::factory()
+        .has(
+            Workspace::members,
+            (
+                &user,
+                joined!(Membership {
+                    role: WorkspaceRole::Admin
+                }),
+            ),
+        )
+        .create()
+        .await?;
+    let device = create!(Device::factory() {
+        workspace: &workspace,
+        token_hash: Device::hash_token(TOKEN),
+    })
+    .await?;
+    let address = start_broker(&app).await?;
+
+    let (_client, mut events) = connect_device(address, V5, &device).await;
+    app.put(format!("/devices/{}/token", device.id))
+        .acting_as(&user)
+        .await
+        .assert_ok();
+
+    assert_disconnected(&mut events, ReasonCode::AdministrativeAction).await;
+    assert!(matches!(
+        Client::connect_tcp(address, as_device(V5, &device, TOKEN)).await,
+        Err(Error::ConnectionRefused(ReasonCode::BadUserNameOrPassword))
+    ));
+
+    let mut device = Device::find_or_fail(device.id).await?;
+    update!(device {
+        token_hash: Device::hash_token(TOKEN)
+    })
+    .await?;
+    let (_client, mut events) = connect_device(address, V311, &device).await;
+    app.delete(format!("/devices/{}", device.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    assert_disconnected(&mut events, None).await;
+
+    Ok(())
+}
+
+async fn assert_disconnected(events: &mut Events, reason: impl Into<Option<ReasonCode>>) {
+    match timeout(Duration::from_secs(3), events.next()).await {
+        Ok(Some(Event::Disconnected(got))) => assert_eq!(got, reason.into()),
+        other => panic!("expected the broker to disconnect the device, got {other:?}"),
+    }
+}

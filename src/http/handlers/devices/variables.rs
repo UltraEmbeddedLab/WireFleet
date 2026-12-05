@@ -1,8 +1,9 @@
 use laravel::auth::Authenticated;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 
 use crate::http::handlers::workspaces;
+use crate::live;
 use crate::models::{Device, DevicePolicy, Permission, User, ValueType, Variable};
 
 #[laravel::input]
@@ -36,11 +37,47 @@ pub async fn store(device: Device, Valid(input): Valid<NewVariable>) -> laravel:
     Ok(redirect!(workspaces::devices::show, &device))
 }
 
+/// What can change about a variable. Its key and type stay: the firmware sends the key, and the
+/// readings already stored have the type.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct VariableChanges {
+    #[validate(required, max_length(255))]
+    name: String,
+    permission: Permission,
+    #[validate(max_length(32))]
+    unit: Option<String>,
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut variable: Variable,
+    Valid(input): Valid<VariableChanges>,
+) -> laravel::Result<Redirect> {
+    let device = Device::find_or_fail(variable.device_id).await?;
+    user.authorize(DevicePolicy::update, &device).await?;
+
+    // A read only variable takes no commands, so one still waiting would never be applied...
+    let writable = input.permission == Permission::ReadWrite;
+    update!(variable {
+        name: input.name,
+        permission: input.permission,
+        unit: input.unit,
+        desired_value: variable.desired_value.clone().filter(|_| writable),
+        desired_value_at: variable.desired_value_at.filter(|_| writable),
+    })
+    .await?;
+    live::device_changed(&device).await;
+
+    Ok(redirect!(workspaces::devices::show, &device))
+}
+
 pub async fn destroy(Authenticated(user): Authenticated<User>, variable: Variable) -> laravel::Result<Redirect> {
     let device = Device::find_or_fail(variable.device_id).await?;
     user.authorize(DevicePolicy::update, &device).await?;
 
     variable.delete().await?;
+    live::device_changed(&device).await;
 
     Ok(redirect!(workspaces::devices::show, &device))
 }

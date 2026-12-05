@@ -449,20 +449,17 @@ where
         written(write_timeout, self.stream.write_encoded(frames)).await
     }
 
-    /// Runs `f` on the broker state, unless another connection took the session over.
+    /// Runs `f` on the broker state, unless the connection lost its session.
     fn with_state<R>(&self, f: impl FnOnce(&mut State) -> R) -> Result<R, Exit> {
         let mut state = self.broker.lock();
         if state.owned_session(&self.client.id, self.id).is_none() {
-            return Err(Exit::Closed(ReasonCode::SessionTakenOver));
+            return Err(Exit::Closed(state.lost(self.id)));
         }
         Ok(f(&mut state))
     }
 
     fn with_session<R>(&self, f: impl FnOnce(&mut Session) -> R) -> Result<R, Exit> {
-        self.broker
-            .lock()
-            .owned_session(&self.client.id, self.id)
-            .map(f)
+        self.with_state(|state| state.owned_session(&self.client.id, self.id).map(f))?
             .ok_or(Exit::Closed(ReasonCode::SessionTakenOver))
     }
 

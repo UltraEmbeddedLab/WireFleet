@@ -45,7 +45,8 @@ broker.serve(TcpListener::bind("0.0.0.0:1883").await?).await;
 ```
 
 `serve_tls` takes a `tls::server_config(..)` instead, and `Broker::publish` sends messages as the
-application. `shutdown` disconnects every client and makes `serve` return.
+application, `disconnect` closes one client and ends its session (such as after its credentials were
+revoked), and `shutdown` disconnects every client and makes `serve` return.
 
 The broker supports QoS 0, 1 and 2, retained messages, wills with MQTT 5.0 will delays, persistent
 sessions with session expiry, keep alive, subscription options and identifiers, overlapping
