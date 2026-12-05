@@ -45,6 +45,24 @@ pub fn commands_topic(device_id: impl Display) -> String {
     format!("devices/{device_id}/commands")
 }
 
+/// Where a device hears about firmware updates. It subscribes to this topic and to its chunks topic
+/// by name, since a wildcard would also bring back its own requests and status.
+pub fn firmware_topic(device_id: impl Display) -> String {
+    format!("devices/{device_id}/firmware")
+}
+
+pub fn firmware_chunks_topic(device_id: impl Display) -> String {
+    format!("devices/{device_id}/firmware/chunks")
+}
+
+pub fn firmware_requests_topic(device_id: impl Display) -> String {
+    format!("devices/{device_id}/firmware/requests")
+}
+
+pub fn firmware_status_topic(device_id: impl Display) -> String {
+    format!("devices/{device_id}/firmware/status")
+}
+
 /// A command with desired values, delivered at least once.
 fn command(device_id: impl Display, values: Map<String, Value>) -> Publish {
     Publish {

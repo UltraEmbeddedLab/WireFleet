@@ -6,6 +6,7 @@ import {
     ChevronRight,
     CopyPlus,
     Cpu,
+    HardDriveDownload,
     LayoutDashboard,
     LayoutGrid,
     LogOut,
@@ -128,6 +129,13 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                         active={url.includes('/templates')}
                                     >
                                         Templates
+                                    </NavItem>
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/firmware`}
+                                        icon={HardDriveDownload}
+                                        active={url.includes('/firmware')}
+                                    >
+                                        Firmware
                                     </NavItem>
                                     <NavItem
                                         href={`/workspaces/${workspace.id}/dashboards`}

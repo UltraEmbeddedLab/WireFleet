@@ -31,6 +31,8 @@ pub fn routes(route: &mut Router) {
         resource!(devices::variables).shallow();
         resource!(devices::token).single();
         resource!(devices::certificate).single();
+        resource!(devices::firmware).single();
+        resource!(workspaces::firmware).shallow();
         resource!(workspaces::dashboards).shallow();
         resource!(workspaces::live).single();
         resource!(workspaces::triggers).shallow();

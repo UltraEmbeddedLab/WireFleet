@@ -1,0 +1,73 @@
+use laravel::auth::Authenticated;
+use laravel::http::UploadedFile;
+use laravel::inertia::{self, Page, props};
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel::storage;
+use laravel::validation::invalid;
+use sha2::{Digest, Sha256};
+
+use crate::models::{Device, Firmware, FirmwarePolicy, User, Workspace, WorkspacePolicy};
+
+#[laravel::input]
+#[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
+pub struct NewFirmware {
+    #[validate(
+        required,
+        max_length(64),
+        regex(r"\A[0-9A-Za-z][0-9A-Za-z.+_-]*\z"),
+        unique(Firmware::version, filter = Firmware::workspace_id.eq(route::<Workspace>("workspace"))),
+    )]
+    version: String,
+    /// The `.bin` image the firmware build writes. It must fit an update partition of the
+    /// device: 1984 KB, as in the firmware's partition table.
+    #[validate(required, file, max_kilobytes(1984))]
+    image: UploadedFile,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
+    user.authorize(WorkspacePolicy::view, &workspace).await?;
+
+    let firmwares = workspace
+        .firmwares()
+        .order_by(Firmware::created_at.desc())
+        .get()
+        .await?;
+    let devices = workspace.devices().order_by(Device::name.asc()).get().await?;
+    let can_manage = user.can(WorkspacePolicy::manage, &workspace).await?;
+
+    Ok(inertia::render(
+        "firmware/Index",
+        props! { workspace, firmwares, devices, "canManage" => can_manage },
+    ))
+}
+
+pub async fn store(workspace: Workspace, Valid(input): Valid<NewFirmware>) -> laravel::Result<Redirect> {
+    let image = input.image.bytes().await?;
+    if !Firmware::is_image(&image) {
+        invalid!(image => "This isn't an RP2350 firmware image: upload the .bin file of a firmware build.");
+    }
+
+    let firmware = create!(workspace.firmwares() {
+        version: &input.version,
+        size: i64::try_from(image.len())?,
+        sha256: hex::encode(Sha256::digest(&image)),
+    })
+    .await?;
+    storage::put(&firmware.path(), image).await?;
+
+    Ok(redirect!(index, workspace.id))
+}
+
+/// Deletes a firmware, and its image once no firmware uses it. Devices that run it keep running it.
+pub async fn destroy(Authenticated(user): Authenticated<User>, firmware: Firmware) -> laravel::Result<Redirect> {
+    user.authorize(FirmwarePolicy::delete, &firmware).await?;
+
+    let (workspace_id, path, sha256) = (firmware.workspace_id, firmware.path(), firmware.sha256.clone());
+    firmware.delete().await?;
+    if Firmware::query().filter(Firmware::sha256.eq(sha256)).count().await? == 0 {
+        storage::delete(&path).await?;
+    }
+
+    Ok(redirect!(index, workspace_id))
+}

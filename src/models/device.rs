@@ -5,7 +5,7 @@ use laravel::str::{self, Uuid};
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
-use crate::models::{User, Variable, Workspace, WorkspaceRole};
+use crate::models::{FirmwareState, User, Variable, Workspace, WorkspaceRole};
 
 #[model]
 pub struct Device {
@@ -20,6 +20,14 @@ pub struct Device {
     /// only with that certificate, not its token.
     pub certificate_fingerprint: Option<String>,
     pub certificate_expires_at: Option<Timestamp>,
+    /// The firmware version the device last said it runs.
+    pub firmware_version: Option<String>,
+    /// The firmware the device is asked to update to.
+    pub firmware_id: Option<u64>,
+    pub firmware_state: Option<FirmwareState>,
+    /// How much of the update the device downloaded, in percent.
+    pub firmware_progress: Option<i32>,
+    pub firmware_error: Option<String>,
     pub last_seen_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

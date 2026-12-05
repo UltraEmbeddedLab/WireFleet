@@ -6,8 +6,12 @@ use tracing::{error, warn};
 use wirefleet_mqtt::broker::{ClientInfo, ConnectRequest, Handler};
 use wirefleet_mqtt::packet::{Publish, ReasonCode};
 
-use super::{command, commands_topic, fingerprint, values_topic};
+use super::{
+    Server, command, commands_topic, fingerprint, firmware_chunks_topic, firmware_requests_topic,
+    firmware_status_topic, firmware_topic, values_topic,
+};
 use crate::actions::{pending_commands, record_values};
+use crate::firmware;
 use crate::models::Device;
 
 /// Lets devices use the broker, and records what they publish.
@@ -94,16 +98,23 @@ impl Handler for Gateway {
 
     fn can_publish(&self, client: &ClientInfo, topic: &str) -> bool {
         topic == values_topic(&client.id)
+            || topic == firmware_requests_topic(&client.id)
+            || topic == firmware_status_topic(&client.id)
     }
 
     fn can_subscribe(&self, client: &ClientInfo, filter: &str) -> bool {
         filter == commands_topic(&client.id)
+            || filter == firmware_topic(&client.id)
+            || filter == firmware_chunks_topic(&client.id)
     }
 
     async fn published(&self, client: &ClientInfo, publish: &Publish) -> Result<(), ReasonCode> {
+        let device_id = device_id(client).ok_or(ReasonCode::NotAuthorized)?;
+        if publish.topic != values_topic(device_id) {
+            return self.firmware(client, device_id, publish).await;
+        }
         let values: Map<String, Value> =
             serde_json::from_slice(&publish.payload).map_err(|_| ReasonCode::PayloadFormatInvalid)?;
-        let device_id = device_id(client).ok_or(ReasonCode::NotAuthorized)?;
 
         let recorded = self
             .context
@@ -126,7 +137,9 @@ impl Handler for Gateway {
         }
     }
 
-    async fn subscribed(&self, client: &ClientInfo, _filter: &str) -> Vec<Publish> {
+    /// Sends what waits for the device on the topics it subscribed to: its pending commands, or the
+    /// firmware update it hasn't finished.
+    async fn subscribed(&self, client: &ClientInfo, filter: &str) -> Vec<Publish> {
         let Some(device_id) = device_id(client) else {
             return Vec::new();
         };
@@ -136,17 +149,23 @@ impl Handler for Gateway {
             .clone()
             .scope(async {
                 let device = Device::find_or_fail(device_id).await?;
-                pending_commands(&device).await
+                if filter == firmware_chunks_topic(device_id) {
+                    return Ok(Vec::new());
+                }
+                if filter == firmware_topic(device_id) {
+                    return Ok(firmware::pending_announcement(&device).await?.into_iter().collect());
+                }
+                let values = pending_commands(&device).await?;
+                Ok::<_, laravel::Error>(match values.is_empty() {
+                    true => Vec::new(),
+                    false => vec![command(device_id, values)],
+                })
             })
             .await;
-        match pending {
-            Ok(values) if values.is_empty() => Vec::new(),
-            Ok(values) => vec![command(device_id, values)],
-            Err(error) => {
-                error!(device = %client.id, %error, "failed to load pending commands for MQTT");
-                Vec::new()
-            }
-        }
+        pending.unwrap_or_else(|error| {
+            error!(device = %client.id, %error, "failed to load what waits for an MQTT device");
+            Vec::new()
+        })
     }
 
     async fn connected(&self, client: &ClientInfo) {
@@ -159,6 +178,34 @@ impl Handler for Gateway {
         if let Some(device_id) = device_id(client) {
             self.mark_seen(&[device_id]).await;
         }
+    }
+}
+
+impl Gateway {
+    /// Answers a device's request for a firmware chunk, or records its firmware status.
+    async fn firmware(&self, client: &ClientInfo, device_id: Uuid, publish: &Publish) -> Result<(), ReasonCode> {
+        let handled = self
+            .context
+            .clone()
+            .scope(async {
+                let device = Device::find_or_fail(device_id).await?;
+                if publish.topic != firmware_requests_topic(device_id) {
+                    return firmware::record_status(device, &publish.payload).await;
+                }
+                if let Some(chunk) = firmware::chunk(&device, &publish.payload).await? {
+                    laravel::resolve::<Server>().await?.publish(chunk);
+                }
+                Ok(())
+            })
+            .await;
+
+        handled.map_err(|error| {
+            warn!(device = %client.id, %error, "failed to handle a device's firmware message");
+            match error.is::<serde_json::Error>() {
+                true => ReasonCode::PayloadFormatInvalid,
+                false => ReasonCode::ImplementationSpecificError,
+            }
+        })
     }
 }
 

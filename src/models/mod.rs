@@ -1,5 +1,6 @@
 mod dashboard;
 mod device;
+mod firmware;
 mod reading;
 mod schedule;
 mod template;
@@ -11,6 +12,7 @@ mod workspace;
 
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};
 pub use device::{Device, DeviceFactory, DevicePolicy};
+pub use firmware::{Firmware, FirmwarePolicy, FirmwareState};
 pub use reading::Reading;
 pub use schedule::{Schedule, ScheduleFactory};
 pub use template::{Template, TemplateFactory, TemplatePolicy, TemplateVariable};

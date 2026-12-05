@@ -10,6 +10,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("token_hash").unique();
             table.string("certificate_fingerprint").length(64).nullable().unique();
             table.timestamp("certificate_expires_at").nullable();
+            table.string("firmware_version").length(64).nullable();
+            table.foreign_id("firmware_id").nullable().constrained().null_on_delete();
+            table.string("firmware_state").length(16).nullable();
+            table.integer("firmware_progress").nullable();
+            table.string("firmware_error").nullable();
             table.timestamp("last_seen_at").nullable();
             table.timestamps();
 

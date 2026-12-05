@@ -26,6 +26,13 @@ export interface Device {
     /** The SHA-256 fingerprint of the device's certificate, which it then connects with over MQTT. */
     certificate_fingerprint: string | null;
     certificate_expires_at: string | null;
+    /** The firmware version the device last said it runs. */
+    firmware_version: string | null;
+    /** The firmware the device is asked to update to. */
+    firmware_id: number | null;
+    firmware_state: FirmwareState | null;
+    firmware_progress: number | null;
+    firmware_error: string | null;
     last_seen_at: string | null;
     created_at: string;
     updated_at: string;
@@ -149,3 +156,16 @@ export interface Template {
     updated_at: string;
     variables?: TemplateVariable[];
 }
+
+/** A firmware image devices of a workspace update to over the air. */
+export interface Firmware {
+    id: number;
+    workspace_id: number;
+    version: string;
+    size: number;
+    sha256: string;
+    created_at: string;
+    updated_at: string;
+}
+
+export type FirmwareState = 'pending' | 'downloading' | 'installing' | 'updated' | 'failed';

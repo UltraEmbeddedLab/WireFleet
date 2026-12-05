@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 use wirefleet_mqtt::broker::{Broker, Config};
+use wirefleet_mqtt::packet::Publish;
 use wirefleet_mqtt::tls::{self, ClientAuth, Identity, ServerConfig};
 
 use super::{Certificates, Gateway, command};
@@ -97,11 +98,18 @@ impl Server {
     /// Sends desired values to a device right away when it's connected. A device that misses them
     /// still gets them: pending commands arrive when it subscribes again, or when it polls over HTTP.
     pub fn send(&self, device_id: Uuid, values: Map<String, Value>) {
+        self.publish(command(device_id, values));
+    }
+
+    /// Sends a message to the devices subscribed to its topic right away, when the broker runs in
+    /// this process.
+    pub fn publish(&self, publish: Publish) {
         let Some(broker) = self.broker.get() else {
             return;
         };
-        if let Err(error) = broker.publish(command(device_id, values)) {
-            warn!(%device_id, %error, "could not send a command over MQTT");
+        let topic = publish.topic.clone();
+        if let Err(error) = broker.publish(publish) {
+            warn!(%topic, %error, "could not publish over MQTT");
         }
     }
 

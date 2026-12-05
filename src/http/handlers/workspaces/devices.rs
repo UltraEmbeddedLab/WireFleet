@@ -7,7 +7,7 @@ use laravel::validation::invalid;
 
 use crate::config::mqtt::Mqtt;
 use crate::live;
-use crate::models::{Device, DevicePolicy, Template, User, Variable, Workspace, WorkspacePolicy};
+use crate::models::{Device, DevicePolicy, Firmware, Template, User, Variable, Workspace, WorkspacePolicy};
 use crate::mqtt::{Certificates, Endpoint, Server};
 
 #[laravel::input]
@@ -96,6 +96,11 @@ pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt:
         Some(template_id) => Template::find(template_id).await?,
         None => None,
     };
+    let firmwares = workspace
+        .firmwares()
+        .order_by(Firmware::created_at.desc())
+        .get()
+        .await?;
 
     let page = inertia::render(
         "devices/Show",
@@ -104,6 +109,7 @@ pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt:
             workspace,
             variables,
             template,
+            firmwares,
             "canManage" => can_manage,
             "certificatesEnabled" => laravel::resolve::<Certificates>().await?.authority().is_some(),
             "mqtt" => Endpoint::from(mqtt),

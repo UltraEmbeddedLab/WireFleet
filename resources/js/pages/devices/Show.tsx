@@ -3,6 +3,7 @@ import { Check, Copy, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableI
 import { useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
+import { FirmwareSetting } from '@/components/DeviceFirmware';
 import { CertificateSetting, IssuedCertificatePanel, type IssuedCertificate } from '@/components/DeviceCertificate';
 import DeviceStatus from '@/components/DeviceStatus';
 import { PendingNote } from '@/components/widgets/ControlWidgets';
@@ -13,7 +14,7 @@ import TextField from '@/components/TextField';
 import { Badge, NewVariableForm, permissions, valueTypes } from '@/components/variables';
 import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
-import type { Device, MqttEndpoint, Template, Variable, Workspace } from '@/types';
+import type { Device, Firmware, MqttEndpoint, Template, Variable, Workspace } from '@/types';
 
 interface Props {
     device: Device;
@@ -24,6 +25,7 @@ interface Props {
     token?: string;
     certificate?: IssuedCertificate;
     certificatesEnabled: boolean;
+    firmwares: Firmware[];
     mqtt: MqttEndpoint;
 }
 
@@ -36,6 +38,7 @@ export default function Show({
     token,
     certificate,
     certificatesEnabled,
+    firmwares,
     mqtt,
 }: Props) {
     useLiveUpdates(workspace.id, ['device', 'variables'], device.id);
@@ -86,13 +89,21 @@ export default function Show({
             <ConnectDevice device={device} variables={variables} mqtt={mqtt} />
 
             {canManage && !token && !certificate && (
-                <DeviceSettings device={device} certificatesEnabled={certificatesEnabled} />
+                <DeviceSettings device={device} certificatesEnabled={certificatesEnabled} firmwares={firmwares} />
             )}
         </AppLayout>
     );
 }
 
-function DeviceSettings({ device, certificatesEnabled }: { device: Device; certificatesEnabled: boolean }) {
+function DeviceSettings({
+    device,
+    certificatesEnabled,
+    firmwares,
+}: {
+    device: Device;
+    certificatesEnabled: boolean;
+    firmwares: Firmware[];
+}) {
     return (
         <section className="flex flex-col gap-4">
             <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
@@ -143,6 +154,8 @@ function DeviceSettings({ device, certificatesEnabled }: { device: Device; certi
             </SettingRow>
 
             <CertificateSetting device={device} enabled={certificatesEnabled} />
+
+            <FirmwareSetting device={device} firmwares={firmwares} />
 
             <SettingRow
                 title="Delete device"
