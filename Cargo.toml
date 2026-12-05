@@ -1,3 +1,6 @@
+[workspace]
+members = ["crates/mqtt"]
+
 [package]
 name = "WireFleet"
 version = "0.1.0"
