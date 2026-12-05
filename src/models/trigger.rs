@@ -1,3 +1,4 @@
+use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -21,6 +22,14 @@ pub struct Trigger {
     /// Pages show only where a webhook goes, since its URL often holds a secret.
     #[serde(rename(serialize = "webhook_host"), serialize_with = "serialize_host")]
     pub webhook_url: Option<String>,
+    /// Signs webhook requests, so receivers can check they come from WireFleet.
+    #[serde(skip)]
+    pub webhook_secret: Option<Encrypted<String>>,
+    /// A paused trigger neither watches nor alerts.
+    pub enabled: bool,
+    /// Whether the trigger also alerts when its condition stops holding, such as when a device is
+    /// back online.
+    pub alert_on_clear: bool,
     /// Whether the condition holds now. A trigger alerts each time its condition starts to hold,
     /// never while it keeps holding.
     pub firing: bool,
@@ -30,6 +39,13 @@ pub struct Trigger {
 
     #[belongs_to]
     pub device: BelongsTo<Device>,
+}
+
+impl Trigger {
+    /// A secret that signs a webhook's requests. Prefixed so leaked secrets are easy to spot.
+    pub fn generate_webhook_secret() -> String {
+        format!("wfw_{}", laravel::str::random(40))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
@@ -81,6 +97,8 @@ impl TriggerFactory {
             device: Device::factory(),
             condition: Condition::Offline,
             offline_minutes: Some(5),
+            enabled: true,
+            alert_on_clear: false,
             firing: false,
         })
     }

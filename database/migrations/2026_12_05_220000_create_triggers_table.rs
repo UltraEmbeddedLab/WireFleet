@@ -11,6 +11,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.integer("offline_minutes").nullable();
             table.string("email").nullable();
             table.string("webhook_url").length(2048).nullable();
+            table.text("webhook_secret").nullable();
+            table.boolean("enabled").default(true);
+            table.boolean("alert_on_clear").default(false);
             table.boolean("firing").default(false);
             table.timestamp("fired_at").nullable();
             table.timestamps();

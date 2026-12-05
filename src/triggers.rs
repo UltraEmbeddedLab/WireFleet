@@ -1,14 +1,19 @@
 //! Triggers alert by email or webhook when a variable's value meets a condition, or when a device
 //! stays offline. A trigger alerts once when its condition starts to hold, and again only after the
 //! condition stopped holding in between, so a device reporting every few seconds doesn't flood
-//! anyone.
+//! anyone. It may also alert when the condition stops holding, such as when a device is back online.
+//!
+//! Webhook requests carry `X-WireFleet-Event`, `X-WireFleet-Timestamp` and, signed with the
+//! trigger's secret, `X-WireFleet-Signature: sha256=<hex HMAC-SHA256 of "{timestamp}.{body}">`.
 
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::client;
 use laravel::mail::{self, Mailable};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::task;
 use serde_json::{Value, json};
+use sha2::Sha256;
 use tracing::{error, warn};
 
 use crate::http::handlers::workspaces;
@@ -25,6 +30,22 @@ pub struct TriggerFired {
     pub url: String,
 }
 
+/// How a trigger's condition changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Started,
+    Stopped,
+}
+
+impl Change {
+    fn event(self) -> &'static str {
+        match self {
+            Change::Started => "trigger.fired",
+            Change::Stopped => "trigger.cleared",
+        }
+    }
+}
+
 /// Checks the triggers of the variables a device just reported.
 pub async fn check_values(device: &Device, readings: &[(Variable, Value)]) {
     if let Err(error) = check_reported(device, readings).await {
@@ -35,7 +56,7 @@ pub async fn check_values(device: &Device, readings: &[(Variable, Value)]) {
 /// Checks whether devices with offline triggers went offline or came back.
 pub async fn tick() -> laravel::Result<()> {
     let triggers = Trigger::query()
-        .filter(Trigger::condition.eq(Condition::Offline))
+        .filter(Trigger::condition.eq(Condition::Offline) & Trigger::enabled.eq(true))
         .get()
         .await?;
     if triggers.is_empty() {
@@ -56,15 +77,24 @@ pub async fn tick() -> laravel::Result<()> {
             .last_seen_at
             .is_some_and(|seen| seen < now - i64::from(minutes).minutes());
 
-        if started_firing(trigger, offline).await? {
-            let alert = Alert {
+        let Some(change) = record(trigger, offline).await? else {
+            continue;
+        };
+        let alert = match change {
+            Change::Started => Alert {
                 title: format!("{} is offline", device.name),
                 details: format!("{} sent nothing for {minutes} minutes.", device.name),
                 variable: None,
                 value: None,
-            };
-            alert.send(trigger, device)?;
-        }
+            },
+            Change::Stopped => Alert {
+                title: format!("{} is back online", device.name),
+                details: format!("{} reports again.", device.name),
+                variable: None,
+                value: None,
+            },
+        };
+        alert.send(trigger, device, change)?;
     }
 
     Ok(())
@@ -73,7 +103,7 @@ pub async fn tick() -> laravel::Result<()> {
 async fn check_reported(device: &Device, readings: &[(Variable, Value)]) -> laravel::Result<()> {
     let variable_ids: Vec<Option<u64>> = readings.iter().map(|(variable, _)| Some(variable.id)).collect();
     let triggers = Trigger::query()
-        .filter(Trigger::variable_id.is_in(variable_ids))
+        .filter(Trigger::variable_id.is_in(variable_ids) & Trigger::enabled.eq(true))
         .get()
         .await?;
 
@@ -87,47 +117,46 @@ async fn check_reported(device: &Device, readings: &[(Variable, Value)]) -> lara
         let Some(threshold) = &trigger.threshold else {
             continue;
         };
+        let Some(change) = record(trigger, trigger.condition.is_met(value, threshold)).await? else {
+            continue;
+        };
 
-        if started_firing(trigger, trigger.condition.is_met(value, threshold)).await? {
-            let alert = Alert {
-                title: format!(
-                    "{}: {} {} {}",
-                    device.name,
-                    variable.name,
-                    describe(trigger.condition),
-                    with_unit(threshold, variable)
-                ),
-                details: format!("{} reported {}.", variable.name, with_unit(value, variable)),
-                variable: Some(variable),
-                value: Some(value),
-            };
-            alert.send(trigger, device)?;
-        }
+        let limit = with_unit(threshold, variable);
+        let condition = describe(trigger.condition, change);
+        let alert = Alert {
+            title: format!("{}: {} {condition} {limit}", device.name, variable.name),
+            details: format!("{} reported {}.", variable.name, with_unit(value, variable)),
+            variable: Some(variable),
+            value: Some(value),
+        };
+        alert.send(trigger, device, change)?;
     }
 
     Ok(())
 }
 
-/// Records whether a trigger's condition holds now, and returns whether it just started to. Only
-/// one of several checks that race on the same trigger sees it start.
-async fn started_firing(trigger: &Trigger, holds: bool) -> laravel::Result<bool> {
+/// Records whether a trigger's condition holds now, and returns how it changed when the trigger
+/// alerts for that. Only one of several checks that race on the same trigger sees the change.
+async fn record(trigger: &Trigger, holds: bool) -> laravel::Result<Option<Change>> {
     if holds == trigger.firing {
-        return Ok(false);
+        return Ok(None);
     }
 
     let unchanged = Trigger::query().filter(Trigger::id.eq(trigger.id) & Trigger::firing.eq(trigger.firing));
-    let updated = match holds {
-        true => {
+    let (updated, change) = match holds {
+        true => (
             unchanged
                 .update()
                 .firing(true)
                 .fired_at(Some(laravel::now().timestamp()))
-                .await?
-        }
-        false => unchanged.update().firing(false).await?,
+                .await?,
+            Change::Started,
+        ),
+        false => (unchanged.update().firing(false).await?, Change::Stopped),
     };
 
-    Ok(holds && updated == 1)
+    let alerts = change == Change::Started || trigger.alert_on_clear;
+    Ok((updated == 1 && alerts).then_some(change))
 }
 
 struct Alert<'a> {
@@ -140,25 +169,35 @@ struct Alert<'a> {
 impl Alert<'_> {
     /// Sends the alert in the background, so a device's report doesn't wait for mail servers or
     /// webhooks.
-    fn send(self, trigger: &Trigger, device: &Device) -> laravel::Result<()> {
+    fn send(self, trigger: &Trigger, device: &Device, change: Change) -> laravel::Result<()> {
         let url = route!(workspaces::devices::show, device.id)?;
 
         if let Some(webhook) = trigger.webhook_url.clone() {
-            let payload = json!({
+            let body = serde_json::to_vec(&json!({
+                "event": change.event(),
                 "trigger": { "id": trigger.id, "condition": trigger.condition, "threshold": trigger.threshold },
                 "device": { "id": device.id, "name": device.name },
                 "variable": self.variable.map(|variable| json!({ "key": variable.key, "name": variable.name })),
                 "value": self.value,
                 "title": self.title,
                 "url": url,
-                "fired_at": laravel::now().timestamp(),
-            });
+            }))?;
+            let timestamp = laravel::now().timestamp().as_second();
+            let signature = trigger
+                .webhook_secret
+                .as_ref()
+                .map(|secret| sign(secret, timestamp, &body));
+
             task::background(async move {
-                client::post(&webhook)
-                    .json(payload)
-                    .timeout(WEBHOOK_TIMEOUT_SECONDS.seconds())
-                    .ensure_successful()
-                    .await?;
+                let mut request = client::post(&webhook)
+                    .body(body, "application/json")
+                    .header("x-wirefleet-event", change.event())
+                    .header("x-wirefleet-timestamp", timestamp.to_string())
+                    .timeout(WEBHOOK_TIMEOUT_SECONDS.seconds());
+                if let Some(signature) = signature {
+                    request = request.header("x-wirefleet-signature", signature);
+                }
+                request.ensure_successful().await?;
                 Ok(())
             })?;
         }
@@ -178,12 +217,24 @@ impl Alert<'_> {
     }
 }
 
-fn describe(condition: Condition) -> &'static str {
-    match condition {
-        Condition::Above => "above",
-        Condition::Below => "below",
-        Condition::Equals => "is",
-        Condition::Offline => "offline",
+/// The signature receivers recompute to check a webhook came from WireFleet. Signing the timestamp
+/// too lets them refuse old requests replayed later.
+fn sign(secret: &str, timestamp: i64, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length");
+    mac.update(format!("{timestamp}.").as_bytes());
+    mac.update(body);
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+fn describe(condition: Condition, change: Change) -> &'static str {
+    match (condition, change) {
+        (Condition::Above, Change::Started) => "above",
+        (Condition::Above, Change::Stopped) => "no longer above",
+        (Condition::Below, Change::Started) => "below",
+        (Condition::Below, Change::Stopped) => "no longer below",
+        (Condition::Equals, Change::Started) => "is",
+        (Condition::Equals, Change::Stopped) => "is no longer",
+        (Condition::Offline, _) => "offline",
     }
 }
 
@@ -197,5 +248,19 @@ fn with_unit(value: &Value, variable: &Variable) -> String {
     match &variable.unit {
         Some(unit) => format!("{value} {unit}"),
         None => value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sign;
+
+    #[test]
+    fn signatures_match_the_recipe_receivers_follow() {
+        // Computed with the Python receiver from the README...
+        assert_eq!(
+            sign("wfw_test", 1_700_000_000, br#"{"event":"trigger.fired"}"#),
+            "sha256=16e73b2958373e0f61d54d0d729e417fb6b7f57b3607e727c6865af040a53d17"
+        );
     }
 }

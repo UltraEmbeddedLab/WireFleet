@@ -102,6 +102,9 @@ export interface Trigger {
     email: string | null;
     /** Only the host, since a webhook's URL often holds a secret. */
     webhook_host: string | null;
+    /** A paused trigger neither watches nor alerts. */
+    enabled: boolean;
+    alert_on_clear: boolean;
     firing: boolean;
     fired_at: string | null;
     created_at: string;

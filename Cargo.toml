@@ -17,6 +17,7 @@ name = "app"
 
 [dependencies]
 hex = "0.4.3"
+hmac = "0.13"
 laravel-rust = { version = "0.2", features = ["database-postgres", "redis", "sqs"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }

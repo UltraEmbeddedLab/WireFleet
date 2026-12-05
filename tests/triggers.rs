@@ -1,3 +1,4 @@
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::client::{self, HttpFake};
 use laravel::mail;
 use laravel::model::{create, joined, update};
@@ -9,6 +10,7 @@ use app::models::{
     Condition, Device, Membership, Permission, Trigger, User, ValueType, Variable, Workspace, WorkspaceRole,
 };
 use app::triggers::TriggerFired;
+use sha2::Sha256;
 
 const TOKEN: &str = "wfd_trigger-token";
 const WEBHOOK: &str = "https://hooks.example.com/alerts/secret-token";
@@ -203,10 +205,21 @@ async fn members_only_see_triggers(app: Application) -> laravel::Result<()> {
         .form([("condition", "offline"), ("device_id", &device.id.to_string())])
         .await
         .assert_forbidden();
+    app.put(format!("/triggers/{}", trigger.id))
+        .acting_as(&user)
+        .form([("condition", "offline"), ("device_id", &device.id.to_string())])
+        .await
+        .assert_forbidden();
+    app.put(format!("/triggers/{}/activation", trigger.id))
+        .acting_as(&user)
+        .form([("enabled", "0")])
+        .await
+        .assert_forbidden();
     app.delete(format!("/triggers/{}", trigger.id))
         .acting_as(&user)
         .await
         .assert_forbidden();
+    assert!(Trigger::find_or_fail(trigger.id).await?.enabled);
 
     Ok(())
 }
@@ -283,6 +296,237 @@ async fn offline_triggers_alert_when_devices_go_quiet(app: Application) -> larav
     .await?;
     app.tick("triggers").await?;
     mail.assert_sent_times::<TriggerFired>(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn managers_edit_triggers_and_their_webhooks(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user,
+        device,
+        temperature,
+        ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let trigger = create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+        firing: true,
+    })
+    .await?;
+    let edit = |fields: Vec<(&'static str, String)>| {
+        app.put(format!("/triggers/{}", trigger.id))
+            .acting_as(&user)
+            .form(fields)
+    };
+    let below = |webhook: &str| {
+        vec![
+            ("condition", "below".to_owned()),
+            ("variable_id", temperature.id.to_string()),
+            ("threshold", "5".to_owned()),
+            ("email", String::new()),
+            ("webhook_url", webhook.to_owned()),
+            ("alert_on_clear", "1".to_owned()),
+        ]
+    };
+
+    edit(below(WEBHOOK)).await.assert_redirect();
+    let edited = Trigger::find_or_fail(trigger.id).await?;
+    assert_eq!(edited.condition, Condition::Below);
+    assert_eq!(edited.threshold, Some(json!(5.0)));
+    assert_eq!(edited.email, None);
+    assert_eq!(edited.webhook_url.as_deref(), Some(WEBHOOK));
+    assert!(edited.alert_on_clear);
+    assert!(!edited.firing, "an edited trigger checks its condition anew");
+    let secret = edited
+        .webhook_secret
+        .as_deref()
+        .cloned()
+        .expect("a webhook gets a secret");
+
+    edit(below("")).await.assert_redirect();
+    let kept = Trigger::find_or_fail(trigger.id).await?;
+    assert_eq!(kept.webhook_url.as_deref(), Some(WEBHOOK));
+    assert_eq!(kept.webhook_secret.as_deref(), Some(&secret));
+
+    let mut removing = below("");
+    removing.push(("remove_webhook", "1".to_owned()));
+    edit(removing).await.assert_invalid(&["email"]);
+    let mut replacing = below("");
+    replacing.push(("remove_webhook", "1".to_owned()));
+    replacing[3].1 = "alerts@example.com".to_owned();
+    edit(replacing).await.assert_redirect();
+    let removed = Trigger::find_or_fail(trigger.id).await?;
+    assert_eq!(removed.webhook_url, None);
+    assert!(removed.webhook_secret.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn paused_triggers_stay_silent(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user,
+        device,
+        temperature,
+        ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    let trigger = create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+    })
+    .await?;
+    let activate = |enabled: &'static str| {
+        app.put(format!("/triggers/{}/activation", trigger.id))
+            .acting_as(&user)
+            .form([("enabled", enabled)])
+    };
+
+    activate("0").await.assert_redirect();
+    report(&app, json!({ "temperature": 35 })).await;
+    mail.assert_nothing_sent();
+
+    activate("1").await.assert_redirect();
+    report(&app, json!({ "temperature": 36 })).await;
+    mail.assert_sent_times::<TriggerFired>(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn triggers_can_alert_when_their_condition_clears(app: Application) -> laravel::Result<()> {
+    let Setup {
+        mut device,
+        temperature,
+        ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("values@example.com"),
+        alert_on_clear: true,
+    })
+    .await?;
+    create!(Trigger::factory() {
+        device: &device,
+        offline_minutes: Some(5),
+        email: Some("presence@example.com"),
+        alert_on_clear: true,
+    })
+    .await?;
+
+    report(&app, json!({ "temperature": 31 })).await;
+    report(&app, json!({ "temperature": 25 })).await;
+    mail.assert_sent_where::<TriggerFired>(|sent| {
+        sent.has_to("values@example.com") && sent.subject().contains("no longer above 30 °C")
+    });
+
+    update!(device {
+        last_seen_at: Some(laravel::now().timestamp() - 10.minutes())
+    })
+    .await?;
+    app.tick("triggers").await?;
+    report(&app, json!({ "temperature": 26 })).await;
+    app.tick("triggers").await?;
+    mail.assert_sent_where::<TriggerFired>(|sent| {
+        sent.has_to("presence@example.com") && sent.subject().ends_with("is back online")
+    });
+    mail.assert_sent_times::<TriggerFired>(4);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_are_signed_with_the_trigger_secret(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let http = client::fake();
+    let trigger = create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        webhook_url: Some(WEBHOOK),
+        webhook_secret: Some(Trigger::generate_webhook_secret()),
+    })
+    .await?;
+    let secret = Trigger::find_or_fail(trigger.id)
+        .await?
+        .webhook_secret
+        .as_deref()
+        .cloned()
+        .unwrap_or_default();
+
+    report(&app, json!({ "temperature": 40 })).await;
+    webhooks_sent(&http, 1).await;
+
+    let request = &http.sent()[0];
+    let timestamp = request.header("x-wirefleet-timestamp").unwrap_or_default();
+    let mut expected = Hmac::<Sha256>::new_from_slice(secret.as_bytes())?;
+    expected.update(format!("{timestamp}.").as_bytes());
+    expected.update(request.body());
+    let signature = request.header("x-wirefleet-signature").unwrap_or_default();
+    assert_eq!(
+        signature,
+        format!("sha256={}", hex::encode(expected.finalize().into_bytes()))
+    );
+    assert_eq!(request.header("x-wirefleet-event"), Some("trigger.fired"));
+    assert_eq!(request.json::<serde_json::Value>()?["value"], json!(40));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_managers_see_webhook_secrets(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user: admin,
+        workspace,
+        device,
+        ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let member = User::factory().create().await?;
+    workspace
+        .members()
+        .attach((
+            &member,
+            joined!(Membership {
+                role: WorkspaceRole::Member
+            }),
+        ))
+        .await?;
+    let trigger = create!(Trigger::factory() {
+        device: &device,
+        webhook_url: Some(WEBHOOK),
+        webhook_secret: Some(Trigger::generate_webhook_secret()),
+    })
+    .await?;
+    let secret = format!("secrets.{}", trigger.id);
+
+    app.get(format!("/workspaces/{}/triggers", workspace.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has(&secret);
+    app.get(format!("/workspaces/{}/triggers", workspace.id))
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .missing(&secret);
 
     Ok(())
 }
