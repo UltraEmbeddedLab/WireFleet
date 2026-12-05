@@ -32,13 +32,10 @@ npm run dev               # in a second terminal
 
 ## Devices over MQTT
 
-Devices can talk to WireFleet over MQTT 3.1.1 or 5.0 as well as HTTP. WireFleet runs its own
-broker, built on the reusable [`wirefleet-mqtt`](crates/mqtt) crate. Start it next to the web
-server (`npm run dev` already does):
-
-```sh
-cargo run -- mqtt:start
-```
+Devices can talk to WireFleet over MQTT 3.1.1 or 5.0 as well as HTTP. WireFleet has its own
+broker, built on the reusable [`wirefleet-mqtt`](crates/mqtt) crate, and it runs inside the
+application: starting WireFleet (`cargo run`, or the binary in production) serves the dashboard and
+accepts devices on port 1883 at once. Console commands and queue workers don't start it.
 
 | | |
 | --- | --- |
@@ -48,10 +45,8 @@ cargo run -- mqtt:start
 | Commands | Subscribe to `devices/{id}/commands`. Desired values of read & write variables arrive as JSON such as `{"relay": true}`, and pending ones right after subscribing |
 
 A device may only use its own two topics. MQTT 5.0 devices learn why values were refused from the
-PUBACK reason code (`0x99` invalid payload, `0x87` not authorized). The web application sends
-commands through the broker with a service account derived from `APP_KEY`, so run `mqtt:start` with
-the same `.env` as the server. The device page shows ready-to-use Mosquitto, Arduino and Pico W
-(C SDK) examples.
+PUBACK reason code (`0x99` invalid payload, `0x87` not authorized). The device page shows
+ready-to-use Mosquitto, Arduino and Pico W (C SDK) examples.
 
 To try it without hardware, use the Mosquitto clients:
 
@@ -62,8 +57,8 @@ mosquitto_pub -h localhost -i DEVICE_ID -u DEVICE_ID -P DEVICE_TOKEN \
 
 ### TLS and certificates
 
-Plain MQTT is for development. In production, keep it on loopback for WireFleet's own processes
-and give devices the TLS listener:
+Plain MQTT is for development. In production, keep it on loopback and give devices the TLS
+listener, so the server needs ports 443 (HTTPS, through your proxy) and 8883 open:
 
 ```ini
 MQTT_SERVER_HOST=127.0.0.1

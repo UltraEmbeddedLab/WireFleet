@@ -1,18 +1,16 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use laravel::model::{create, update};
+use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
-use serde_json::{Map, Value};
-use tokio::net::TcpListener;
+use serde_json::Value;
 use tokio::time::timeout;
 use wirefleet_mqtt::Error;
-use wirefleet_mqtt::broker::{Broker, Config};
 use wirefleet_mqtt::client::{Client, Event, Events};
 use wirefleet_mqtt::packet::{Connect, ProtocolVersion, Publish, QoS, ReasonCode, Subscription};
 
-use app::models::{Device, Permission, ValueType, Variable};
-use app::mqtt::{Commands, Gateway, commands_topic, values_topic};
+use app::models::{Device, Membership, Permission, User, ValueType, Variable, Workspace, WorkspaceRole};
+use app::mqtt::{Server, commands_topic, values_topic};
 
 const TOKEN: &str = "wfd_mqtt-token";
 const OTHER_TOKEN: &str = "wfd_other-token";
@@ -51,13 +49,8 @@ async fn setup() -> laravel::Result<Setup> {
     })
 }
 
-async fn start_broker(app: &Application) -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let broker = Broker::new(Config::default(), Gateway::new(app.clone()));
-    tokio::spawn(async move { broker.serve(listener).await });
-
-    address
+async fn start_broker(app: &Application) -> laravel::Result<SocketAddr> {
+    app.resolve::<Server>().await.start().await
 }
 
 fn as_device(protocol: ProtocolVersion, device: &Device, token: &str) -> Connect {
@@ -96,7 +89,7 @@ async fn devices_publish_values_over_mqtt(app: Application) -> laravel::Result<(
         relay,
         ..
     } = setup().await?;
-    let address = start_broker(&app).await;
+    let address = start_broker(&app).await?;
 
     for protocol in [V311, V5] {
         let (client, _) = connect_device(address, protocol, &device).await;
@@ -123,7 +116,7 @@ async fn mqtt_5_devices_learn_why_their_values_were_rejected(app: Application) -
     let Setup {
         device, temperature, ..
     } = setup().await?;
-    let address = start_broker(&app).await;
+    let address = start_broker(&app).await?;
     let (client, _) = connect_device(address, V5, &device).await;
 
     for payload in [json!({ "unknown": 1 }), json!({ "temperature": "warm" }), json!([21.5])] {
@@ -151,7 +144,7 @@ async fn devices_receive_pending_commands_when_they_subscribe(app: Application) 
         desired_value_at: Some(laravel::now().timestamp()),
     })
     .await?;
-    let address = start_broker(&app).await;
+    let address = start_broker(&app).await?;
     let (client, mut events) = connect_device(address, V311, &device).await;
 
     let suback = client
@@ -170,18 +163,43 @@ async fn devices_receive_pending_commands_when_they_subscribe(app: Application) 
 }
 
 #[laravel::test]
-async fn the_application_sends_commands_through_the_broker(app: Application) -> laravel::Result<()> {
-    let Setup { device, .. } = setup().await?;
-    let address = start_broker(&app).await;
+async fn connected_devices_receive_desired_values_right_away(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let workspace = Workspace::factory()
+        .has(
+            Workspace::members,
+            (
+                &user,
+                joined!(Membership {
+                    role: WorkspaceRole::Admin
+                }),
+            ),
+        )
+        .create()
+        .await?;
+    let device = create!(Device::factory() {
+        workspace: &workspace,
+        token_hash: Device::hash_token(TOKEN),
+    })
+    .await?;
+    let relay = create!(Variable::factory() {
+        device: &device,
+        key: "relay",
+        value_type: ValueType::Boolean,
+        permission: Permission::ReadWrite,
+    })
+    .await?;
+    let address = start_broker(&app).await?;
     let (client, mut events) = connect_device(address, V5, &device).await;
     client
         .subscribe([Subscription::new(commands_topic(device.id), QoS::AtLeastOnce)])
         .await?;
-    let commands = Commands::new("127.0.0.1", address.port(), app.config().app.key.as_deref());
 
-    commands
-        .send(device.id, Map::from_iter([("relay".to_owned(), json!(false))]))
-        .await;
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&user)
+        .json(json!({ "value": false }))
+        .await
+        .assert_valid(&["value"]);
 
     let command = next_message(&mut events).await;
     assert_eq!(
@@ -195,7 +213,7 @@ async fn the_application_sends_commands_through_the_broker(app: Application) -> 
 #[laravel::test]
 async fn devices_only_use_their_own_topics(app: Application) -> laravel::Result<()> {
     let Setup { device, other, .. } = setup().await?;
-    let address = start_broker(&app).await;
+    let address = start_broker(&app).await?;
     let (client, _) = connect_device(address, V5, &device).await;
 
     for filter in [
@@ -223,7 +241,7 @@ async fn devices_only_use_their_own_topics(app: Application) -> laravel::Result<
 #[laravel::test]
 async fn devices_connect_with_their_id_and_token(app: Application) -> laravel::Result<()> {
     let Setup { device, .. } = setup().await?;
-    let address = start_broker(&app).await;
+    let address = start_broker(&app).await?;
 
     let refused = |connect: Connect| async move {
         match Client::connect_tcp(address, connect).await {
@@ -255,14 +273,6 @@ async fn devices_connect_with_their_id_and_token(app: Application) -> laravel::R
         })
         .await,
         ReasonCode::BadUserNameOrPassword
-    );
-    assert_eq!(
-        refused(Connect {
-            username: Some("wirefleet".into()),
-            ..as_device(V5, &device, TOKEN)
-        })
-        .await,
-        ReasonCode::ClientIdentifierNotValid
     );
 
     let (client, _) = connect_device(address, V311, &device).await;

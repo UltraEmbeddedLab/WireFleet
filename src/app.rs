@@ -1,9 +1,10 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::prelude::*;
 use laravel::{Application, inertia, model};
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
-use crate::routes;
+use crate::{mqtt, routes};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -26,6 +27,14 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
             });
+        })
+        .with_ticks(|ticks, _| {
+            // Devices are marked as seen well within the dashboard's five-minute online window...
+            ticks
+                .every(1.minutes(), mqtt::tick)
+                .name("mqtt")
+                .immediately()
+                .when(|host| host.is_server());
         })
 }
 
