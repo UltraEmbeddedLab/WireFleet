@@ -4,7 +4,7 @@ use laravel::mail::Address;
 use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::{Membership, Workspace};
+use crate::models::{Membership, Workspace, WorkspaceRole};
 
 #[model]
 #[derive(Authenticatable)]
@@ -22,6 +22,14 @@ pub struct User {
 
     #[belongs_to_many]
     pub workspaces: BelongsToMany<Workspace, Membership>,
+}
+
+impl User {
+    pub async fn role_in(&self, workspace_id: u64) -> laravel::Result<Option<WorkspaceRole>> {
+        let workspace = self.workspaces().joined().find(workspace_id).await?;
+
+        Ok(workspace.map(|workspace| workspace.join.role))
+    }
 }
 
 impl From<&User> for Address {

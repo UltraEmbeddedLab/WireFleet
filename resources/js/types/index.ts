@@ -20,3 +20,12 @@ export interface SharedProps {
     status: string | null;
     auth: { user: User | null };
 }
+
+export interface Device {
+    id: string;
+    workspace_id: number;
+    name: string;
+    last_seen_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
