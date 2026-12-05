@@ -12,6 +12,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("unit").length(32).nullable();
             table.jsonb("last_value").nullable();
             table.timestamp("last_value_at").nullable();
+            table.jsonb("desired_value").nullable();
+            table.timestamp("desired_value_at").nullable();
             table.timestamps();
 
             table.unique(["device_id", "key"]);

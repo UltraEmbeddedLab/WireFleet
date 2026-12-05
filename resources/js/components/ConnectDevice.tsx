@@ -83,6 +83,9 @@ function snippet(language: Language, endpoint: string, payload: Record<string, u
                 `  -H "Authorization: Bearer YOUR_DEVICE_TOKEN" \\`,
                 `  -H "Content-Type: application/json" \\`,
                 `  -d '${json}'`,
+                '',
+                '# Read commands for read & write variables (poll every few seconds)',
+                `curl ${endpoint} -H "Authorization: Bearer YOUR_DEVICE_TOKEN"`,
             ].join('\n');
         case 'python':
             return [
@@ -95,6 +98,9 @@ function snippet(language: Language, endpoint: string, payload: Record<string, u
                 '    timeout=10,',
                 ')',
                 'response.raise_for_status()',
+                '',
+                '# Read commands for read & write variables (poll every few seconds)',
+                `commands = requests.get("${endpoint}", headers={"Authorization": "Bearer YOUR_DEVICE_TOKEN"}, timeout=10).json()`,
             ].join('\n');
         case 'arduino':
             return [
@@ -109,6 +115,17 @@ function snippet(language: Language, endpoint: string, payload: Record<string, u
                 '  http.addHeader("Authorization", String("Bearer ") + DEVICE_TOKEN);',
                 `  int status = http.POST(R"(${json})");`,
                 '  http.end();',
+                '}',
+                '',
+                '// Poll for commands: the response is a JSON object such as {"relay":true}',
+                'String readCommands() {',
+                '  HTTPClient http;',
+                `  http.begin("${endpoint}");`,
+                '  http.addHeader("Authorization", String("Bearer ") + DEVICE_TOKEN);',
+                '  http.GET();',
+                '  String body = http.getString();',
+                '  http.end();',
+                '  return body;',
                 '}',
             ].join('\n');
     }

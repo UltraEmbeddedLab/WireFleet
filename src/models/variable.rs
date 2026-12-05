@@ -17,6 +17,8 @@ pub struct Variable {
     pub unit: Option<String>,
     pub last_value: Option<serde_json::Value>,
     pub last_value_at: Option<Timestamp>,
+    pub desired_value: Option<serde_json::Value>,
+    pub desired_value_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -28,6 +30,16 @@ pub struct Variable {
 
 impl Variable {
     pub const MAX_STRING_LENGTH: usize = 1024;
+
+    pub fn is_writable(&self) -> bool {
+        self.permission == Permission::ReadWrite
+    }
+
+    pub fn pending_value(&self) -> Option<&serde_json::Value> {
+        self.desired_value
+            .as_ref()
+            .filter(|desired| self.last_value.as_ref() != Some(*desired))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]

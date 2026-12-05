@@ -19,11 +19,13 @@ interface Props {
     canManage: boolean;
 }
 
-const kinds: Record<WidgetKind, { label: string; supports: ValueType[] }> = {
+const kinds: Record<WidgetKind, { label: string; supports: ValueType[]; writable?: boolean }> = {
     value: { label: 'Value', supports: ['boolean', 'integer', 'float', 'string'] },
     chart: { label: 'Line chart (24h)', supports: ['integer', 'float'] },
     meter: { label: 'Meter', supports: ['integer', 'float'] },
     status: { label: 'Status (on/off)', supports: ['boolean'] },
+    switch: { label: 'Switch (control)', supports: ['boolean'], writable: true },
+    input: { label: 'Input (control)', supports: ['integer', 'float', 'string'], writable: true },
 };
 
 export default function Show({ dashboard, workspace, widgets, series, variables, canManage }: Props) {
@@ -110,7 +112,10 @@ function NewWidgetForm({ dashboard, variables, onClose }: FormProps) {
     const [variableId, setVariableId] = useState(variables[0]?.id.toString() ?? '');
     const variable = variables.find((candidate) => candidate.id.toString() === variableId);
     const available = (Object.keys(kinds) as WidgetKind[]).filter(
-        (kind) => variable && kinds[kind].supports.includes(variable.value_type),
+        (kind) =>
+            variable !== undefined &&
+            kinds[kind].supports.includes(variable.value_type) &&
+            (!kinds[kind].writable || variable.permission === 'read_write'),
     );
     const [kind, setKind] = useState<WidgetKind>('value');
     const selectedKind = available.includes(kind) ? kind : (available[0] ?? 'value');

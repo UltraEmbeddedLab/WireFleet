@@ -18,6 +18,7 @@ import { useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
 import DeviceStatus from '@/components/DeviceStatus';
+import { PendingNote } from '@/components/widgets/ControlWidgets';
 import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
@@ -148,6 +149,7 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                 </td>
                                 <td className="px-5 py-3">
                                     <LastValue variable={variable} />
+                                    <PendingNote variable={variable} />
                                 </td>
                                 {canManage && (
                                     <td className="px-5 py-3 text-right">

@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 import { Power, Trash2 } from 'lucide-react';
 
+import { InputControl, SwitchControl } from '@/components/widgets/ControlWidgets';
 import LineChart, { formatNumber, type Point } from '@/components/widgets/LineChart';
 import type { Reading, Widget } from '@/types';
 
@@ -43,6 +44,8 @@ export default function WidgetCard({ widget, readings, canManage }: Props) {
             {widget.kind === 'value' && <ValueBody widget={widget} />}
             {widget.kind === 'meter' && <MeterBody widget={widget} />}
             {widget.kind === 'status' && <StatusBody widget={widget} />}
+            {widget.kind === 'switch' && <SwitchControl variable={variable} canControl={canManage} />}
+            {widget.kind === 'input' && <InputControl variable={variable} canControl={canManage} />}
             {widget.kind === 'chart' && <LineChart label={title} unit={variable.unit} points={toPoints(readings)} />}
 
             {widget.kind !== 'chart' && (

@@ -25,7 +25,7 @@ pub async fn store(dashboard: Dashboard, Valid(input): Valid<NewWidget>) -> lara
     let mut errors = InvalidInput::new();
     if device.workspace_id != dashboard.workspace_id {
         errors.add("variable_id", "The selected variable is invalid.");
-    } else if !input.kind.supports(variable.value_type) {
+    } else if !input.kind.supports(&variable) {
         errors.add("kind", "This widget can't show this variable's type.");
     }
     if input.kind == WidgetKind::Meter {

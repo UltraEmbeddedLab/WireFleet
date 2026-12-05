@@ -41,6 +41,8 @@ export interface Variable {
     unit: string | null;
     last_value: unknown;
     last_value_at: string | null;
+    desired_value: unknown;
+    desired_value_at: string | null;
     created_at: string;
     updated_at: string;
     device?: Device;
@@ -53,7 +55,7 @@ export interface SharedProps {
     auth: { user: User | null; workspaces: Workspace[] };
 }
 
-export type WidgetKind = 'value' | 'chart' | 'meter' | 'status';
+export type WidgetKind = 'value' | 'chart' | 'meter' | 'status' | 'switch' | 'input';
 
 export interface Dashboard {
     id: number;

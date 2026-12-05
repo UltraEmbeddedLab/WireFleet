@@ -1,0 +1,183 @@
+use laravel::model::{create, joined};
+use laravel::testing::prelude::*;
+
+use app::models::{Dashboard, Device, Membership, Permission, User, ValueType, Variable, Workspace, WorkspaceRole};
+
+const TOKEN: &str = "wfd_command-token";
+
+struct Setup {
+    user: User,
+    device: Device,
+    relay: Variable,
+    sensor: Variable,
+}
+
+async fn setup(role: WorkspaceRole) -> laravel::Result<Setup> {
+    let user = User::factory().create().await?;
+    let workspace = Workspace::factory()
+        .has(Workspace::members, (&user, joined!(Membership { role })))
+        .create()
+        .await?;
+    let device = create!(Device::factory() {
+        workspace: &workspace,
+        token_hash: Device::hash_token(TOKEN),
+    })
+    .await?;
+    let relay = create!(Variable::factory() {
+        device: &device,
+        key: "relay",
+        value_type: ValueType::Boolean,
+        permission: Permission::ReadWrite,
+    })
+    .await?;
+    let sensor = create!(Variable::factory() {
+        device: &device,
+        key: "temperature",
+        value_type: ValueType::Float,
+        permission: Permission::ReadOnly,
+    })
+    .await?;
+
+    Ok(Setup {
+        user,
+        device,
+        relay,
+        sensor,
+    })
+}
+
+#[laravel::test]
+async fn devices_receive_commands_until_they_report_them(app: Application) -> laravel::Result<()> {
+    let Setup { user, relay, .. } = setup(WorkspaceRole::Admin).await?;
+
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&user)
+        .json(json!({ "value": true }))
+        .await
+        .assert_valid(&["value"]);
+
+    app.get("/api/v1/values")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "relay": true }));
+
+    app.post("/api/v1/values")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .json(json!({ "relay": true }))
+        .await
+        .assert_ok();
+
+    app.get("/api/v1/values")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .await
+        .assert_ok()
+        .assert_json(json!({}));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn polling_for_commands_marks_the_device_as_seen(app: Application) -> laravel::Result<()> {
+    let Setup { device, .. } = setup(WorkspaceRole::Owner).await?;
+
+    app.get("/api/v1/values")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .await
+        .assert_ok();
+
+    let device = Device::find_or_fail(device.id).await?;
+    assert!(device.last_seen_at.is_some());
+
+    app.get("/api/v1/values").await.assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn read_only_variables_and_wrong_types_are_rejected(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user, relay, sensor, ..
+    } = setup(WorkspaceRole::Owner).await?;
+
+    app.put(format!("/variables/{}/desired-value", sensor.id))
+        .acting_as(&user)
+        .json(json!({ "value": 20.0 }))
+        .await
+        .assert_invalid(&["value"]);
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&user)
+        .json(json!({ "value": "on" }))
+        .await
+        .assert_invalid(&["value"]);
+
+    let relay = Variable::find_or_fail(relay.id).await?;
+    assert_eq!(relay.desired_value, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_owners_and_admins_send_commands(app: Application) -> laravel::Result<()> {
+    let Setup { user, relay, .. } = setup(WorkspaceRole::Member).await?;
+    let outsider = User::factory().create().await?;
+
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&user)
+        .json(json!({ "value": true }))
+        .await
+        .assert_forbidden();
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&outsider)
+        .json(json!({ "value": true }))
+        .await
+        .assert_not_found();
+
+    let relay = Variable::find_or_fail(relay.id).await?;
+    assert_eq!(relay.desired_value, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn switches_need_a_writable_boolean(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user,
+        device,
+        relay,
+        sensor,
+    } = setup(WorkspaceRole::Owner).await?;
+    let read_only_flag = create!(Variable::factory() {
+        device: &device,
+        key: "door_open",
+        value_type: ValueType::Boolean,
+        permission: Permission::ReadOnly,
+    })
+    .await?;
+    let workspace = Workspace::find_or_fail(device.workspace_id).await?;
+    let dashboard = Dashboard::factory()
+        .for_(Dashboard::workspace, &workspace)
+        .create()
+        .await?;
+    let url = format!("/dashboards/{}/widgets", dashboard.id);
+
+    for variable in [&read_only_flag, &sensor] {
+        let id = variable.id.to_string();
+        app.post(&url)
+            .acting_as(&user)
+            .form([("variable_id", id.as_str()), ("kind", "switch")])
+            .await
+            .assert_invalid(&["kind"]);
+    }
+
+    let id = relay.id.to_string();
+    app.post(&url)
+        .acting_as(&user)
+        .form([("variable_id", id.as_str()), ("kind", "switch")])
+        .await
+        .assert_valid(&["kind"]);
+
+    app.assert_database_count("widgets", 1).await;
+
+    Ok(())
+}

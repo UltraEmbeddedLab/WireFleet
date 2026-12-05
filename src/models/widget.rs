@@ -30,16 +30,21 @@ pub enum WidgetKind {
     Chart,
     Meter,
     Status,
+    Switch,
+    Input,
 }
 
 impl WidgetKind {
-    pub fn supports(self, value_type: ValueType) -> bool {
-        let numeric = matches!(value_type, ValueType::Integer | ValueType::Float);
+    pub fn supports(self, variable: &Variable) -> bool {
+        let numeric = matches!(variable.value_type, ValueType::Integer | ValueType::Float);
+        let boolean = variable.value_type == ValueType::Boolean;
 
         match self {
             WidgetKind::Value => true,
             WidgetKind::Chart | WidgetKind::Meter => numeric,
-            WidgetKind::Status => value_type == ValueType::Boolean,
+            WidgetKind::Status => boolean,
+            WidgetKind::Switch => boolean && variable.is_writable(),
+            WidgetKind::Input => !boolean && variable.is_writable(),
         }
     }
 }

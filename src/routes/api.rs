@@ -14,6 +14,7 @@ pub fn routes(route: &mut Router) {
         .middleware(Authenticate::via::<DeviceTokens>())
         .middleware(Throttle::per_minute(120).bucket("device-values"))
         .group(|route| {
+            route.get("/values", values::index);
             route.post("/values", values::store);
         });
 
