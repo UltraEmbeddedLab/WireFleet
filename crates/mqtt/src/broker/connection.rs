@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -5,15 +6,15 @@ use std::time::Duration;
 use bytes::BytesMut;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout};
 use tracing::{debug, info};
 
 use super::session::{Limits, Session};
-use super::{Broker, ClientInfo, ConnectRequest, Handler, State, deliverable, stopped};
+use super::{Broker, ClientInfo, ConnectRequest, Handler, LastWill, State, deliverable, stopped};
 use crate::Error;
 use crate::packet::{
     Ack, ConnAck, Connect, DecodeError, Disconnect, Packet, Properties, ProtocolVersion, Publish, QoS, ReasonCode,
-    SubAck, Subscribe, UnsubAck, Unsubscribe, Will,
+    SubAck, Subscribe, Subscription, UnsubAck, Unsubscribe, Will,
 };
 use crate::tls::CertificateDer;
 use crate::topic::{self, TopicAliases};
@@ -33,6 +34,13 @@ enum Exit {
     Lost,
     /// The broker closes the connection for this reason.
     Closed(ReasonCode),
+}
+
+/// How an incoming QoS 2 message relates to the ones waiting for PUBREL.
+enum Arrival {
+    New,
+    Duplicate,
+    OverReceiveMaximum,
 }
 
 pub(super) async fn run<H, S>(
@@ -83,6 +91,8 @@ struct Connection<H, S> {
     stream: PacketStream<S>,
     client: ClientInfo,
     id: u64,
+    /// The id of the connection that started the session this one received.
+    incarnation: u64,
     wake: Arc<Notify>,
     /// One and a half times the keep alive: the longest a client may stay silent [MQTT-3.1.2-24].
     idle_timeout: Option<Duration>,
@@ -158,12 +168,11 @@ where
         };
 
         let wake = Arc::new(Notify::new());
-        let session_present =
-            broker
-                .lock()
-                .attach(&client.id, id, Arc::clone(&wake), connect.clean_start, session_expiry);
+        let attached = broker
+            .lock()
+            .attach(&client, id, Arc::clone(&wake), connect.clean_start, session_expiry);
 
-        let mut connack = ConnAck::new(ReasonCode::Success, session_present);
+        let mut connack = ConnAck::new(ReasonCode::Success, attached.session_present);
         if connect.protocol == ProtocolVersion::V5 {
             let properties = &mut connack.properties;
             properties.assigned_client_identifier = assigned_id.then(|| client.id.clone());
@@ -185,6 +194,7 @@ where
             stream,
             client,
             id,
+            incarnation: attached.incarnation,
             wake,
             idle_timeout,
             will: connect.will,
@@ -232,15 +242,9 @@ where
     async fn start(&mut self, connack: ConnAck) -> Result<(), Exit> {
         self.broker.inner.handler.connected(&self.client).await;
 
-        let session_present = connack.session_present;
         self.send(&Packet::ConnAck(connack)).await?;
         debug!(client = %self.client.id, address = %self.client.address, "MQTT client connected");
 
-        if session_present {
-            let mut frames = BytesMut::new();
-            self.with_session(|session| session.outbox.resend(&mut frames, self.limits.version))?;
-            self.write_encoded(&frames).await?;
-        }
         self.flush().await
     }
 
@@ -266,6 +270,9 @@ where
     }
 
     async fn on_publish(&mut self, mut publish: Publish) -> Result<(), Exit> {
+        if !publish.properties.subscription_identifiers.is_empty() {
+            return Err(Exit::Closed(ReasonCode::ProtocolError));
+        }
         let alias_maximum = self.broker.inner.config.topic_alias_maximum;
         self.topic_aliases
             .resolve(&mut publish, alias_maximum)
@@ -273,17 +280,10 @@ where
         let (qos, packet_id) = (publish.qos, publish.packet_id);
 
         if qos == QoS::ExactlyOnce {
-            let (duplicate, unreleased) = self.with_session(|session| {
-                (
-                    session.awaiting_release.contains(&packet_id),
-                    session.awaiting_release.len(),
-                )
-            })?;
-            if duplicate {
-                return self.send(&Packet::PubRec(Ack::new(packet_id))).await;
-            }
-            if unreleased >= usize::from(self.broker.inner.config.receive_maximum) {
-                return Err(Exit::Closed(ReasonCode::ReceiveMaximumExceeded));
+            match self.arrive(packet_id)? {
+                Arrival::New => {}
+                Arrival::Duplicate => return self.send(&Packet::PubRec(Ack::new(packet_id))).await,
+                Arrival::OverReceiveMaximum => return Err(Exit::Closed(ReasonCode::ReceiveMaximumExceeded)),
             }
         }
 
@@ -292,17 +292,33 @@ where
             QoS::AtMostOnce => Ok(()),
             QoS::AtLeastOnce => self.send(&Packet::PubAck(Ack::with_reason(packet_id, reason))).await,
             QoS::ExactlyOnce => {
-                if !reason.is_error() {
-                    self.with_session(|session| session.awaiting_release.insert(packet_id))?;
+                if reason.is_error() {
+                    self.with_session(|session| session.awaiting_release.remove(&packet_id))?;
                 }
                 self.send(&Packet::PubRec(Ack::with_reason(packet_id, reason))).await
             }
         }
     }
 
+    /// Records an incoming QoS 2 message before it is handled, so a retransmission that reaches a
+    /// connection resuming the session is not delivered twice.
+    fn arrive(&self, packet_id: u16) -> Result<Arrival, Exit> {
+        let receive_maximum = usize::from(self.broker.inner.config.receive_maximum);
+        self.with_session(|session| {
+            if session.awaiting_release.contains(&packet_id) {
+                Arrival::Duplicate
+            } else if session.awaiting_release.len() >= receive_maximum {
+                Arrival::OverReceiveMaximum
+            } else {
+                session.awaiting_release.insert(packet_id);
+                Arrival::New
+            }
+        })
+    }
+
     async fn on_pubrec(&mut self, ack: Ack) -> Result<(), Exit> {
         if ack.reason.is_error() {
-            self.with_session(|session| session.outbox.complete(ack.packet_id))?;
+            self.with_session(|session| session.outbox.abandon(ack.packet_id))?;
             return self.flush().await;
         }
 
@@ -319,25 +335,27 @@ where
 
     async fn on_subscribe(&mut self, subscribe: Subscribe) -> Result<(), Exit> {
         let identifier = subscribe.properties.subscription_identifiers.first().copied();
-        let queue_limit = self.broker.inner.config.max_queued_messages;
-
-        let mut reasons = Vec::with_capacity(subscribe.subscriptions.len());
-        let mut accepted = Vec::new();
-        for subscription in subscribe.subscriptions {
-            match self.refusal(&subscription.filter) {
-                Some(reason) => reasons.push(reason),
-                None => {
-                    reasons.push(ReasonCode::granted(subscription.options.qos));
-                    accepted.push(subscription);
-                }
-            }
-        }
-
-        self.with_state(|state| {
-            for subscription in &accepted {
-                state.subscribe(&self.client.id, subscription, identifier, queue_limit);
-            }
+        let refusals: Vec<Option<ReasonCode>> = subscribe
+            .subscriptions
+            .iter()
+            .map(|subscription| self.refusal(&subscription.filter))
+            .collect();
+        let reasons: Vec<ReasonCode> = self.with_state(|state| {
+            subscribe
+                .subscriptions
+                .iter()
+                .zip(&refusals)
+                .map(|(subscription, refusal)| {
+                    refusal.unwrap_or_else(|| state.subscribe(&self.client.id, subscription, identifier))
+                })
+                .collect()
         })?;
+        let accepted: Vec<Subscription> = subscribe
+            .subscriptions
+            .into_iter()
+            .zip(&reasons)
+            .filter_map(|(subscription, reason)| (!reason.is_error()).then_some(subscription))
+            .collect();
         let suback = SubAck {
             packet_id: subscribe.packet_id,
             reasons,
@@ -345,6 +363,7 @@ where
         };
         self.send(&Packet::SubAck(suback)).await?;
 
+        let queue_limit = self.broker.inner.config.max_queued_messages;
         for subscription in &accepted {
             let messages = self
                 .broker
@@ -418,14 +437,16 @@ where
     }
 
     async fn send(&mut self, packet: &Packet) -> Result<(), Exit> {
-        self.stream.write(packet).await.map_err(|_| Exit::Lost)
+        let write_timeout = self.broker.inner.config.write_timeout;
+        written(write_timeout, self.stream.write(packet)).await
     }
 
     async fn write_encoded(&mut self, frames: &[u8]) -> Result<(), Exit> {
         if frames.is_empty() {
             return Ok(());
         }
-        self.stream.write_encoded(frames).await.map_err(|_| Exit::Lost)
+        let write_timeout = self.broker.inner.config.write_timeout;
+        written(write_timeout, self.stream.write_encoded(frames)).await
     }
 
     /// Runs `f` on the broker state, unless another connection took the session over.
@@ -446,7 +467,13 @@ where
     }
 
     async fn close(mut self, exit: Exit) {
-        let session_expiry = self.broker.lock().detach(&self.client.id, self.id);
+        let will = match exit {
+            Exit::Normal => None,
+            _ => self.will.take().map(LastWill::from),
+        };
+        self.broker
+            .lock()
+            .detach(&self.client.id, self.id, self.incarnation, will);
 
         if let Exit::Closed(reason) = exit {
             debug!(client = %self.client.id, ?reason, "closing an MQTT connection");
@@ -457,68 +484,25 @@ where
         }
         let _ = timeout(GOODBYE_TIMEOUT, self.stream.shutdown()).await;
 
-        if let Some(expiry) = session_expiry
-            && !expiry.is_zero()
-        {
-            self.expire_session_later(expiry);
-        }
-        if !matches!(exit, Exit::Normal)
-            && let Some(will) = self.will.take()
-        {
-            self.publish_will(will, session_expiry.unwrap_or_default());
-        }
-
         debug!(client = %self.client.id, "MQTT client disconnected");
         self.broker.inner.handler.disconnected(&self.client).await;
     }
+}
 
-    fn expire_session_later(&self, expiry: Duration) {
-        let broker = self.broker.clone();
-        let client_id = self.client.id.clone();
-        let connection_id = self.id;
-
-        tokio::spawn(async move {
-            sleep(expiry).await;
-            broker.lock().expire_session(&client_id, connection_id);
-        });
-    }
-
-    /// Publishes the will after its delay, unless a new connection for the client id arrives first,
-    /// which also covers a takeover of a still open connection.
-    fn publish_will(&self, will: Will, session_expiry: Duration) {
-        let delay = Duration::from_secs(will.properties.will_delay_interval.unwrap_or(0).into()).min(session_expiry);
-        let mut properties = will.properties;
-        properties.will_delay_interval = None;
-        let publish = Publish {
-            dup: false,
-            qos: will.qos,
-            retain: will.retain,
-            topic: will.topic,
-            packet_id: 0,
-            payload: will.payload,
-            properties,
-        };
-        let broker = self.broker.clone();
-        let client_id = self.client.id.clone();
-        let connection_id = self.id;
-
-        tokio::spawn(async move {
-            sleep(delay).await;
-            let mut state = broker.lock();
-            let resumed = state
-                .sessions
-                .get(&client_id)
-                .is_some_and(|session| session.owner != connection_id);
-            if !resumed {
-                state.publish(publish, Some(&client_id), &broker.inner.config);
-            }
-        });
+/// Waits for a write, giving up on clients that stop reading.
+async fn written(limit: Duration, write: impl Future<Output = Result<(), Error>>) -> Result<(), Exit> {
+    match timeout(limit, write).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) | Err(_) => Err(Exit::Lost),
     }
 }
 
 /// Authorizes a message, hands it to the handler and routes it to the subscribers.
 async fn accept<H: Handler>(broker: &Broker<H>, client: &ClientInfo, publish: Publish) -> ReasonCode {
     let handler = &broker.inner.handler;
+    if !topic::is_valid_name(&publish.topic) {
+        return ReasonCode::TopicNameInvalid;
+    }
     if publish.topic.starts_with('$') || !handler.can_publish(client, &publish.topic) {
         debug!(client = %client.id, topic = %publish.topic, "refused an unauthorized publish");
         return ReasonCode::NotAuthorized;
@@ -527,8 +511,10 @@ async fn accept<H: Handler>(broker: &Broker<H>, client: &ClientInfo, publish: Pu
         return reason;
     }
 
-    broker.lock().publish(publish, Some(&client.id), &broker.inner.config);
-    ReasonCode::Success
+    match broker.lock().publish(publish, Some(&client.id)) {
+        Ok(()) => ReasonCode::Success,
+        Err(reason) => reason,
+    }
 }
 
 /// Accepts the credentials and the will topic.

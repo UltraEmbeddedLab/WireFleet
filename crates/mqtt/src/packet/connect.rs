@@ -185,6 +185,11 @@ impl ConnAck {
             ProtocolVersion::V311 => ReasonCode::from_v311_connack(code)?,
             ProtocolVersion::V5 => ReasonCode::try_from(code)?,
         };
+        if reason != ReasonCode::Success && !reason.is_error() {
+            return Err(DecodeError::Protocol(
+                "CONNACK reason code is neither success nor an error",
+            ));
+        }
 
         Ok(Self {
             session_present: flags & 1 != 0,

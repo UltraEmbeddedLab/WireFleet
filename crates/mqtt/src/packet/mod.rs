@@ -133,7 +133,7 @@ impl Packet {
     ///
     /// CONNECT carries its own protocol version; every other packet is decoded as `version`.
     /// Packets whose fixed header announces more than `max_size` bytes are rejected before they
-    /// are buffered.
+    /// are buffered, and nothing is allocated for a packet before its bytes arrive.
     pub fn decode(
         buffer: &mut BytesMut,
         version: ProtocolVersion,
@@ -147,7 +147,6 @@ impl Packet {
             return Err(DecodeError::PacketTooLarge);
         }
         if buffer.len() < size {
-            buffer.reserve(size - buffer.len());
             return Ok(None);
         }
 

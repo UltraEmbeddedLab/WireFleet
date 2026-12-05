@@ -209,6 +209,9 @@ async fn rejects_invalid_requests_before_sending_them() {
         client.subscribe(Vec::new()).await,
         Err(Error::InvalidRequest(_))
     ));
+    let mut aliased = Publish::new("sensors/data", "x");
+    aliased.properties.topic_alias = Some(1);
+    assert!(matches!(client.publish(aliased).await, Err(Error::Unsupported(_))));
     assert!(client.is_connected());
 }
 

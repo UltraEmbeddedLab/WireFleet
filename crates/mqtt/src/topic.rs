@@ -7,14 +7,21 @@ use crate::packet::{Publish, ReasonCode};
 /// The prefix of MQTT 5.0 shared subscriptions (`$share/{group}/{filter}`).
 pub const SHARED_SUBSCRIPTION_PREFIX: &str = "$share/";
 
-/// Whether `topic` can be published to: not empty and without wildcards.
+/// The most levels a topic name or filter may have, as in Mosquitto. It keeps the subscription tree
+/// shallow enough to walk recursively.
+pub const MAX_LEVELS: usize = 200;
+
+/// Whether `topic` can be published to: not empty, without wildcards and at most [`MAX_LEVELS`] deep.
 pub fn is_valid_name(topic: &str) -> bool {
-    !topic.is_empty() && topic.len() <= usize::from(u16::MAX) && !topic.contains(['+', '#'])
+    !topic.is_empty()
+        && topic.len() <= usize::from(u16::MAX)
+        && !topic.contains(['+', '#'])
+        && topic.split('/').count() <= MAX_LEVELS
 }
 
 /// Whether `filter` can be subscribed to: `+` fills a whole level and `#` only the last one.
 pub fn is_valid_filter(filter: &str) -> bool {
-    if filter.is_empty() || filter.len() > usize::from(u16::MAX) {
+    if filter.is_empty() || filter.len() > usize::from(u16::MAX) || filter.split('/').count() > MAX_LEVELS {
         return false;
     }
 
@@ -118,6 +125,17 @@ mod tests {
         ] {
             assert!(!is_valid_filter(invalid), "{invalid} should be invalid");
         }
+    }
+
+    #[test]
+    fn topics_and_filters_are_limited_to_200_levels() {
+        let deepest = vec!["a"; MAX_LEVELS].join("/");
+        let too_deep = vec!["a"; MAX_LEVELS + 1].join("/");
+
+        assert!(is_valid_name(&deepest));
+        assert!(is_valid_filter(&deepest));
+        assert!(!is_valid_name(&too_deep));
+        assert!(!is_valid_filter(&too_deep));
     }
 
     #[test]

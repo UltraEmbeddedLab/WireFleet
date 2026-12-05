@@ -18,6 +18,9 @@ use crate::packet::{
 use crate::topic::{self, TopicAliases};
 use crate::transport::PacketStream;
 
+/// How many publishes may wait for the server's receive maximum before new requests wait too.
+const MAX_WAITING_PUBLISHES: usize = 64;
+
 type Respond<T> = oneshot::Sender<Result<T, Error>>;
 
 #[expect(clippy::large_enum_variant, reason = "publishes are the common request")]
@@ -30,8 +33,12 @@ pub(super) enum Request {
 
 /// A request waiting for the server's acknowledgement.
 enum Pending {
-    /// Waits for PUBACK, or for PUBREC and then PUBCOMP.
-    Publish(Respond<()>),
+    /// Waits for PUBACK (QoS 1), or for PUBREC and then PUBCOMP (QoS 2).
+    Publish {
+        qos: QoS,
+        released: bool,
+        respond: Respond<()>,
+    },
     Subscribe(Respond<SubAck>),
     Unsubscribe(Respond<UnsubAck>),
 }
@@ -124,7 +131,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
                         Err(Stop::Lost(None))
                     }
                 },
-                request = self.requests.recv() => match request {
+                request = self.requests.recv(), if self.waiting.len() < MAX_WAITING_PUBLISHES => match request {
                     Some(request) => self.on_request(request).await,
                     None => Err(Stop::Abandoned),
                 },
@@ -138,32 +145,41 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
     }
 
     async fn on_packet(&mut self, packet: Packet) -> Result<(), Stop> {
-        self.ping_sent = None;
         match packet {
             Packet::Publish(publish) => self.on_publish(publish).await,
-            Packet::PubAck(ack) | Packet::PubComp(ack) => {
-                self.finish_publish(&ack);
+            Packet::PubAck(ack) => {
+                self.finish_publish(&ack, |qos, _| qos == QoS::AtLeastOnce);
                 self.send_waiting().await
             }
             Packet::PubRec(ack) => self.on_pubrec(&ack).await,
+            Packet::PubComp(ack) => {
+                self.finish_publish(&ack, |qos, released| qos == QoS::ExactlyOnce && released);
+                self.send_waiting().await
+            }
             Packet::PubRel(ack) => {
                 let found = self.unreleased.remove(&ack.packet_id);
                 let pubcomp = Ack::with_reason(ack.packet_id, ReasonCode::found(found));
                 self.send(&Packet::PubComp(pubcomp)).await
             }
             Packet::SubAck(suback) => {
-                if let Some(Pending::Subscribe(respond)) = self.pending.remove(&suback.packet_id) {
+                let pending = self.take_pending(suback.packet_id, |pending| matches!(pending, Pending::Subscribe(_)));
+                if let Some(Pending::Subscribe(respond)) = pending {
                     let _ = respond.send(Ok(suback));
                 }
                 Ok(())
             }
             Packet::UnsubAck(unsuback) => {
-                if let Some(Pending::Unsubscribe(respond)) = self.pending.remove(&unsuback.packet_id) {
+                let pending =
+                    self.take_pending(unsuback.packet_id, |pending| matches!(pending, Pending::Unsubscribe(_)));
+                if let Some(Pending::Unsubscribe(respond)) = pending {
                     let _ = respond.send(Ok(unsuback));
                 }
                 Ok(())
             }
-            Packet::PingResp => Ok(()),
+            Packet::PingResp => {
+                self.ping_sent = None;
+                Ok(())
+            }
             Packet::Disconnect(disconnect) => Err(Stop::Lost(Some(disconnect.reason))),
             other => {
                 debug!(packet = ?other, "the MQTT server sent an unexpected packet");
@@ -203,20 +219,32 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
 
     async fn on_pubrec(&mut self, ack: &Ack) -> Result<(), Stop> {
         if ack.reason.is_error() {
-            self.finish_publish(ack);
+            self.finish_publish(ack, |qos, released| qos == QoS::ExactlyOnce && !released);
             return self.send_waiting().await;
         }
 
-        let found = matches!(self.pending.get(&ack.packet_id), Some(Pending::Publish(_)));
+        let found = match self.pending.get_mut(&ack.packet_id) {
+            Some(Pending::Publish {
+                qos: QoS::ExactlyOnce,
+                released,
+                ..
+            }) => {
+                *released = true;
+                true
+            }
+            _ => false,
+        };
         let pubrel = Ack::with_reason(ack.packet_id, ReasonCode::found(found));
         self.send(&Packet::PubRel(pubrel)).await
     }
 
-    fn finish_publish(&mut self, ack: &Ack) {
-        if !matches!(self.pending.get(&ack.packet_id), Some(Pending::Publish(_))) {
-            return;
-        }
-        if let Some(Pending::Publish(respond)) = self.pending.remove(&ack.packet_id) {
+    /// Answers the publish `ack` acknowledges, if it waits for that acknowledgement at its stage.
+    fn finish_publish(&mut self, ack: &Ack, expected: impl Fn(QoS, bool) -> bool) {
+        let pending = self.take_pending(
+            ack.packet_id,
+            |pending| matches!(pending, Pending::Publish { qos, released, .. } if expected(*qos, *released)),
+        );
+        if let Some(Pending::Publish { respond, .. }) = pending {
             self.publishes_in_flight -= 1;
             let result = match ack.reason.is_error() {
                 true => Err(Error::Rejected(ack.reason)),
@@ -224,6 +252,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
             };
             let _ = respond.send(result);
         }
+    }
+
+    fn take_pending(&mut self, packet_id: u16, expected: impl Fn(&Pending) -> bool) -> Option<Pending> {
+        if !self.pending.get(&packet_id).is_some_and(expected) {
+            debug!(packet_id, "the MQTT server acknowledged a request it was not asked for");
+            return None;
+        }
+        self.pending.remove(&packet_id)
     }
 
     async fn on_request(&mut self, request: Request) -> Result<(), Stop> {
@@ -234,7 +270,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
                     reject(respond, Error::InvalidRequest("subscribe to at least one topic filter"));
                     return Ok(());
                 }
-                let packet_id = self.next_packet_id();
+                let Some(packet_id) = self.next_packet_id() else {
+                    reject(respond, Error::InvalidRequest("too many requests wait for the server"));
+                    return Ok(());
+                };
                 let subscribe = Packet::Subscribe(Subscribe {
                     packet_id,
                     subscriptions,
@@ -251,7 +290,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
                     );
                     return Ok(());
                 }
-                let packet_id = self.next_packet_id();
+                let Some(packet_id) = self.next_packet_id() else {
+                    reject(respond, Error::InvalidRequest("too many requests wait for the server"));
+                    return Ok(());
+                };
                 let unsubscribe = Packet::Unsubscribe(Unsubscribe {
                     packet_id,
                     filters,
@@ -287,15 +329,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
             return Ok(());
         }
 
-        publish.packet_id = self.next_packet_id();
-        let packet_id = publish.packet_id;
-        self.send_request(&Packet::Publish(publish), packet_id, Pending::Publish(respond))
-            .await
+        let Some(packet_id) = self.next_packet_id() else {
+            reject(respond, Error::InvalidRequest("too many requests wait for the server"));
+            return Ok(());
+        };
+        publish.packet_id = packet_id;
+        let pending = Pending::Publish {
+            qos: publish.qos,
+            released: false,
+            respond,
+        };
+        self.send_request(&Packet::Publish(publish), packet_id, pending).await
     }
 
     fn check(&self, publish: &Publish) -> Result<(), Error> {
         if !topic::is_valid_name(&publish.topic) {
             return Err(Error::InvalidTopic(publish.topic.clone()));
+        }
+        if publish.properties.topic_alias.is_some() {
+            return Err(Error::Unsupported("topic aliases set by the application"));
         }
         if publish.qos > self.limits.maximum_qos {
             return Err(Error::Unsupported("this QoS"));
@@ -306,12 +358,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
         Ok(())
     }
 
-    /// Sends the publishes the receive maximum held back, as far as it allows now.
+    /// Sends the publishes the receive maximum held back, as far as it allows now. Publishes whose
+    /// caller stopped waiting are dropped.
     async fn send_waiting(&mut self) -> Result<(), Stop> {
         while self.publishes_in_flight < self.limits.receive_maximum
             && let Some((publish, respond)) = self.waiting.pop_front()
         {
-            self.publish(publish, respond).await?;
+            if !respond.is_closed() {
+                self.publish(publish, respond).await?;
+            }
         }
         Ok(())
     }
@@ -324,13 +379,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
                 return Ok(());
             }
         };
-        if matches!(pending, Pending::Publish(_)) {
+        if matches!(pending, Pending::Publish { .. }) {
             self.publishes_in_flight += 1;
         }
         self.pending.insert(packet_id, pending);
         self.write(&frame).await
     }
 
+    /// Pings after a keep alive period without sending anything, and gives up on a server that
+    /// does not answer the ping within another one.
     async fn ping(&mut self) -> Result<(), Stop> {
         if self.ping_sent.is_some() {
             debug!("the MQTT server did not answer a ping in time");
@@ -362,11 +419,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
         Ok(())
     }
 
-    fn next_packet_id(&mut self) -> u16 {
+    /// A free packet identifier, unless all 65,535 wait for the server.
+    fn next_packet_id(&mut self) -> Option<u16> {
+        if self.pending.len() >= usize::from(u16::MAX) {
+            return None;
+        }
         loop {
             self.last_packet_id = self.last_packet_id.wrapping_add(1).max(1);
             if !self.pending.contains_key(&self.last_packet_id) {
-                return self.last_packet_id;
+                return Some(self.last_packet_id);
             }
         }
     }
@@ -374,6 +435,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
     /// Requests still waiting for an answer fail with [`Error::Disconnected`] once they are dropped.
     async fn stop(mut self, stop: Stop) {
         self.connected.store(false, Ordering::Relaxed);
+        self.requests.close();
         let disconnect = Packet::Disconnect(Disconnect::new(ReasonCode::Success));
 
         match stop {
@@ -389,6 +451,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
             Stop::Lost(reason) => {
                 self.pending.clear();
                 self.waiting.clear();
+                while self.requests.try_recv().is_ok() {}
                 let _ = self.events.send(Event::Disconnected(reason)).await;
             }
         }
@@ -398,7 +461,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Driver<S> {
 impl Pending {
     fn fail(self, error: Error) {
         match self {
-            Pending::Publish(respond) => reject(respond, error),
+            Pending::Publish { respond, .. } => reject(respond, error),
             Pending::Subscribe(respond) => reject(respond, error),
             Pending::Unsubscribe(respond) => reject(respond, error),
         }

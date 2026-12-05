@@ -6,7 +6,9 @@
 //! events: a full event queue pauses the connection until there is room again.
 //!
 //! The client does not reconnect by itself. When [`Events::next`] reports the disconnection, connect
-//! again; sessions that the server kept resume with `clean_start` set to `false`.
+//! again; sessions that the server kept resume with `clean_start` set to `false`. Each [`Client`]
+//! tracks QoS 1 and 2 flows for its own connection only, so a publish that failed with
+//! [`Error::Disconnected`] is not resent by the next one; publish it again if it matters.
 
 mod driver;
 
@@ -27,7 +29,7 @@ use crate::tls::ClientConfig;
 use crate::transport::PacketStream;
 use driver::{Driver, Request};
 
-/// How long to wait for CONNACK.
+/// How long each step of connecting may take: the TCP connection, the TLS handshake and CONNACK.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The largest packet the client accepts from the server.
 const MAX_INCOMING_PACKET_SIZE: usize = 16 * 1024 * 1024;
@@ -65,8 +67,7 @@ impl Events {
 impl Client {
     /// Connects over TCP.
     pub async fn connect_tcp(address: impl ToSocketAddrs, connect: Connect) -> Result<(Self, Events), Error> {
-        let stream = TcpStream::connect(address).await?;
-        stream.set_nodelay(true)?;
+        let stream = open_tcp(address).await?;
         Self::connect(stream, connect).await
     }
 
@@ -79,9 +80,11 @@ impl Client {
     ) -> Result<(Self, Events), Error> {
         let server_name = ServerName::try_from(server_name.to_owned())
             .map_err(|_| Error::InvalidRequest("the server name is not a valid DNS name or IP address"))?;
-        let stream = TcpStream::connect(address).await?;
-        stream.set_nodelay(true)?;
-        let stream = TlsConnector::from(config).connect(server_name, stream).await?;
+        let stream = open_tcp(address).await?;
+        let handshake = TlsConnector::from(config).connect(server_name, stream);
+        let stream = timeout(CONNECT_TIMEOUT, handshake)
+            .await
+            .map_err(|_| Error::Timeout)??;
         Self::connect(stream, connect).await
     }
 
@@ -172,4 +175,12 @@ impl Client {
             .map_err(|_| Error::Disconnected)?;
         response.await.map_err(|_| Error::Disconnected)?
     }
+}
+
+async fn open_tcp(address: impl ToSocketAddrs) -> Result<TcpStream, Error> {
+    let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
+        .await
+        .map_err(|_| Error::Timeout)??;
+    stream.set_nodelay(true)?;
+    Ok(stream)
 }

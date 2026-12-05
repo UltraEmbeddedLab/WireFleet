@@ -16,11 +16,24 @@ pub(crate) struct Session {
     pub(crate) wake: Option<Arc<Notify>>,
     /// The id of the connection that last owned the session.
     pub(crate) owner: u64,
+    /// The id of the connection that started the session.
+    pub(crate) incarnation: u64,
+    /// The user name that owns the session; a client with another one cannot resume it.
+    pub(crate) username: Option<String>,
     pub(crate) expiry: Duration,
+    /// When the session ends while its client is offline.
+    pub(crate) expires_at: Option<Instant>,
+    /// A will waiting for its delay, dropped if the client comes back first.
+    pub(crate) will: Option<PendingWill>,
     pub(crate) subscriptions: HashMap<String, Subscriber>,
     pub(crate) outbox: Outbox,
-    /// Incoming QoS 2 messages that were delivered and wait for PUBREL.
+    /// Incoming QoS 2 messages that were accepted and wait for PUBREL.
     pub(crate) awaiting_release: HashSet<u16>,
+}
+
+pub(crate) struct PendingWill {
+    pub(crate) publish: Publish,
+    pub(crate) due: Instant,
 }
 
 impl Session {
@@ -60,23 +73,34 @@ struct Queued {
     queued_at: Instant,
 }
 
+struct Inflight {
+    stage: Stage,
+    /// Whether the current connection sent it. Deliveries an earlier connection started wait for
+    /// room under the receive maximum to be sent again.
+    sent: bool,
+}
+
 #[expect(
     clippy::large_enum_variant,
-    reason = "most entries wait for PUBACK or PUBREC with their message"
+    reason = "most deliveries wait for PUBACK or PUBREC with their message"
 )]
-enum Inflight {
+enum Stage {
     /// Sent and waiting for PUBACK (QoS 1) or PUBREC (QoS 2).
     Published(Publish),
     /// PUBREL sent and waiting for PUBCOMP.
     Released(u16),
 }
 
-impl Inflight {
+impl Stage {
     fn packet_id(&self) -> u16 {
         match self {
-            Inflight::Published(publish) => publish.packet_id,
-            Inflight::Released(packet_id) => *packet_id,
+            Stage::Published(publish) => publish.packet_id,
+            Stage::Released(packet_id) => *packet_id,
         }
+    }
+
+    fn is_published(&self, packet_id: u16, qos: QoS) -> bool {
+        matches!(self, Stage::Published(publish) if publish.packet_id == packet_id && publish.qos == qos)
     }
 }
 
@@ -89,13 +113,24 @@ impl Outbox {
         true
     }
 
-    /// Encodes queued messages into `out` while the client's receive maximum allows.
+    /// Marks every unacknowledged delivery as unsent, for a client that resumed its session.
+    pub(crate) fn resume(&mut self) {
+        for inflight in &mut self.inflight {
+            inflight.sent = false;
+        }
+    }
+
+    /// Encodes what the client's receive maximum allows into `out`: first the deliveries an earlier
+    /// connection left unacknowledged [MQTT-4.4.0-1], then queued messages.
     ///
-    /// Expired messages are dropped, and so are messages larger than the client accepts, which
-    /// then count as delivered [MQTT-3.1.2-25].
+    /// Expired messages are dropped, and so are packets larger than the client accepts, which then
+    /// count as delivered [MQTT-3.1.2-25].
     pub(crate) fn drain(&mut self, out: &mut BytesMut, limits: &Limits) {
+        let mut in_flight = self.inflight.iter().filter(|inflight| inflight.sent).count();
+        self.resend(out, limits, &mut in_flight);
+
         while let Some(queued) = self.queue.front() {
-            if queued.publish.qos != QoS::AtMostOnce && self.inflight.len() >= limits.receive_maximum {
+            if queued.publish.qos != QoS::AtMostOnce && in_flight >= limits.receive_maximum {
                 break;
             }
             let Some(Queued { mut publish, queued_at }) = self.queue.pop_front() else {
@@ -105,70 +140,80 @@ impl Outbox {
                 continue;
             }
 
-            let unacknowledged = if publish.qos == QoS::AtMostOnce {
-                None
-            } else {
-                publish.packet_id = self.next_packet_id();
-                Some(publish.clone())
-            };
-            let start = out.len();
-            let encoded = Packet::Publish(publish).encode(limits.version, out);
-            if encoded.is_err() || out.len() - start > limits.maximum_packet_size {
-                out.truncate(start);
+            if publish.qos == QoS::AtMostOnce {
+                encode(Packet::Publish(publish), out, limits);
                 continue;
             }
-            if let Some(publish) = unacknowledged {
-                self.inflight.push_back(Inflight::Published(publish));
+            publish.packet_id = self.next_packet_id();
+            if encode(Packet::Publish(publish.clone()), out, limits) {
+                self.inflight.push_back(Inflight {
+                    stage: Stage::Published(publish),
+                    sent: true,
+                });
+                in_flight += 1;
             }
         }
     }
 
-    /// Encodes every unacknowledged PUBLISH (as a duplicate) and PUBREL again, for a client that
-    /// resumed its session [MQTT-4.4.0-1].
-    pub(crate) fn resend(&self, out: &mut BytesMut, version: ProtocolVersion) {
-        for inflight in &self.inflight {
-            let packet = match inflight {
-                Inflight::Published(publish) => Packet::Publish(Publish {
+    fn resend(&mut self, out: &mut BytesMut, limits: &Limits, in_flight: &mut usize) {
+        let mut index = 0;
+        while index < self.inflight.len() && *in_flight < limits.receive_maximum {
+            let inflight = &mut self.inflight[index];
+            if inflight.sent {
+                index += 1;
+                continue;
+            }
+
+            let packet = match &inflight.stage {
+                Stage::Published(publish) => Packet::Publish(Publish {
                     dup: true,
                     ..publish.clone()
                 }),
-                Inflight::Released(packet_id) => Packet::PubRel(Ack::new(*packet_id)),
+                Stage::Released(packet_id) => Packet::PubRel(Ack::new(*packet_id)),
             };
-            let start = out.len();
-            if packet.encode(version, out).is_err() {
-                out.truncate(start);
+            if encode(packet, out, limits) {
+                inflight.sent = true;
+                *in_flight += 1;
+                index += 1;
+            } else {
+                self.inflight.remove(index);
             }
         }
     }
 
     /// PUBACK ends a QoS 1 delivery.
     pub(crate) fn acknowledge(&mut self, packet_id: u16) -> bool {
-        self.remove(|inflight| {
-            matches!(inflight, Inflight::Published(publish) if publish.packet_id == packet_id && publish.qos == QoS::AtLeastOnce)
-        })
+        self.remove(|stage| stage.is_published(packet_id, QoS::AtLeastOnce))
     }
 
-    /// PUBREC moves a QoS 2 delivery to its second half.
+    /// PUBREC moves a QoS 2 delivery to its second half; the caller sends PUBREL.
     pub(crate) fn release(&mut self, packet_id: u16) -> bool {
-        let delivery = self.inflight.iter_mut().find(|inflight| {
-            matches!(inflight, Inflight::Published(publish) if publish.packet_id == packet_id && publish.qos == QoS::ExactlyOnce)
-        });
+        let delivery = self
+            .inflight
+            .iter_mut()
+            .find(|inflight| inflight.stage.is_published(packet_id, QoS::ExactlyOnce));
         match delivery {
             Some(delivery) => {
-                *delivery = Inflight::Released(packet_id);
+                delivery.stage = Stage::Released(packet_id);
+                delivery.sent = true;
                 true
             }
             None => false,
         }
     }
 
-    /// PUBCOMP, or a PUBREC with an error reason, ends a QoS 2 delivery.
+    /// PUBCOMP ends a released QoS 2 delivery.
     pub(crate) fn complete(&mut self, packet_id: u16) -> bool {
-        self.remove(|inflight| inflight.packet_id() == packet_id)
+        self.remove(|stage| matches!(stage, Stage::Released(released) if *released == packet_id))
     }
 
-    fn remove(&mut self, predicate: impl Fn(&Inflight) -> bool) -> bool {
-        match self.inflight.iter().position(predicate) {
+    /// A PUBREC with an error reason ends a QoS 2 delivery before its release.
+    pub(crate) fn abandon(&mut self, packet_id: u16) -> bool {
+        self.remove(|stage| stage.is_published(packet_id, QoS::ExactlyOnce))
+    }
+
+    fn remove(&mut self, predicate: impl Fn(&Stage) -> bool) -> bool {
+        match self.inflight.iter().position(|inflight| predicate(&inflight.stage)) {
             Some(index) => {
                 self.inflight.remove(index);
                 true
@@ -177,13 +222,15 @@ impl Outbox {
         }
     }
 
+    /// The next free packet identifier. Deliveries never fill all 65,535 of them, because the
+    /// receive maximum stops them earlier.
     fn next_packet_id(&mut self) -> u16 {
         loop {
             self.last_packet_id = self.last_packet_id.wrapping_add(1).max(1);
             if !self
                 .inflight
                 .iter()
-                .any(|inflight| inflight.packet_id() == self.last_packet_id)
+                .any(|inflight| inflight.stage.packet_id() == self.last_packet_id)
             {
                 return self.last_packet_id;
             }
@@ -191,9 +238,19 @@ impl Outbox {
     }
 }
 
+/// Encodes `packet` into `out` unless it is larger than the client accepts.
+fn encode(packet: Packet, out: &mut BytesMut, limits: &Limits) -> bool {
+    let start = out.len();
+    if packet.encode(limits.version, out).is_err() || out.len() - start > limits.maximum_packet_size {
+        out.truncate(start);
+        return false;
+    }
+    true
+}
+
 /// Lowers the Message Expiry Interval by the time the message waited, or returns `false` once it
 /// expired [MQTT-3.3.2-6].
-fn refresh_expiry(publish: &mut Publish, since: Instant) -> bool {
+pub(crate) fn refresh_expiry(publish: &mut Publish, since: Instant) -> bool {
     let Some(interval) = publish.properties.message_expiry_interval else {
         return true;
     };
@@ -226,10 +283,7 @@ mod tests {
     fn drained(outbox: &mut Outbox, limits: &Limits) -> Vec<Packet> {
         let mut out = BytesMut::new();
         outbox.drain(&mut out, limits);
-        decode_all(out)
-    }
 
-    fn decode_all(mut out: BytesMut) -> Vec<Packet> {
         let mut packets = Vec::new();
         while let Some(packet) = Packet::decode(&mut out, ProtocolVersion::V5, usize::MAX).unwrap() {
             packets.push(packet);
@@ -248,12 +302,17 @@ mod tests {
             .collect()
     }
 
+    fn outbox_with(messages: &[QoS]) -> Outbox {
+        let mut outbox = Outbox::default();
+        for qos in messages {
+            outbox.push(message(*qos), Instant::now(), 10);
+        }
+        outbox
+    }
+
     #[test]
     fn stops_at_the_receive_maximum_until_acknowledged() {
-        let mut outbox = Outbox::default();
-        for _ in 0..3 {
-            outbox.push(message(QoS::AtLeastOnce), Instant::now(), 10);
-        }
+        let mut outbox = outbox_with(&[QoS::AtLeastOnce; 3]);
 
         assert_eq!(packet_ids(&drained(&mut outbox, &LIMITS)), [1, 2]);
         assert!(drained(&mut outbox, &LIMITS).is_empty());
@@ -265,57 +324,66 @@ mod tests {
 
     #[test]
     fn qos_0_messages_do_not_wait_for_the_receive_maximum() {
-        let mut outbox = Outbox::default();
-        outbox.push(message(QoS::AtLeastOnce), Instant::now(), 10);
-        outbox.push(message(QoS::AtLeastOnce), Instant::now(), 10);
-        outbox.push(message(QoS::AtMostOnce), Instant::now(), 10);
+        let mut outbox = outbox_with(&[QoS::AtLeastOnce, QoS::AtLeastOnce, QoS::AtMostOnce]);
 
         assert_eq!(packet_ids(&drained(&mut outbox, &LIMITS)), [1, 2, 0]);
     }
 
     #[test]
-    fn exactly_once_deliveries_go_through_release_and_completion() {
-        let mut outbox = Outbox::default();
-        outbox.push(message(QoS::ExactlyOnce), Instant::now(), 10);
+    fn exactly_once_deliveries_only_advance_through_their_stages() {
+        let mut outbox = outbox_with(&[QoS::ExactlyOnce]);
         drained(&mut outbox, &LIMITS);
 
         assert!(!outbox.acknowledge(1));
+        assert!(!outbox.complete(1));
         assert!(outbox.release(1));
         assert!(!outbox.release(1));
-
-        let mut out = BytesMut::new();
-        outbox.resend(&mut out, ProtocolVersion::V5);
-        assert_eq!(decode_all(out), [Packet::PubRel(Ack::new(1))]);
-
+        assert!(!outbox.abandon(1));
         assert!(outbox.complete(1));
         assert!(!outbox.complete(1));
     }
 
     #[test]
-    fn resends_unacknowledged_messages_as_duplicates() {
-        let mut outbox = Outbox::default();
-        outbox.push(message(QoS::AtLeastOnce), Instant::now(), 10);
+    fn refused_exactly_once_deliveries_end_before_their_release() {
+        let mut outbox = outbox_with(&[QoS::ExactlyOnce]);
         drained(&mut outbox, &LIMITS);
 
-        let mut out = BytesMut::new();
-        outbox.resend(&mut out, ProtocolVersion::V5);
+        assert!(outbox.abandon(1));
+        assert!(!outbox.release(1));
+    }
 
-        let [Packet::Publish(publish)] = &decode_all(out)[..] else {
-            panic!("expected one PUBLISH");
+    #[test]
+    fn resumed_sessions_resend_unacknowledged_deliveries_within_the_receive_maximum() {
+        let mut outbox = outbox_with(&[QoS::AtLeastOnce, QoS::ExactlyOnce, QoS::AtLeastOnce]);
+        let wide = Limits {
+            receive_maximum: 3,
+            ..LIMITS
         };
-        assert!(publish.dup);
-        assert_eq!(publish.packet_id, 1);
+        drained(&mut outbox, &wide);
+        outbox.release(2);
+
+        outbox.resume();
+        let narrow = Limits {
+            receive_maximum: 2,
+            ..LIMITS
+        };
+        let resent = drained(&mut outbox, &narrow);
+
+        assert_eq!(packet_ids(&resent), [1, 2]);
+        let Packet::Publish(first) = &resent[0] else {
+            panic!("expected PUBLISH");
+        };
+        assert!(first.dup);
+        assert!(matches!(resent[1], Packet::PubRel(_)));
+
+        assert!(outbox.acknowledge(1));
+        assert_eq!(packet_ids(&drained(&mut outbox, &narrow)), [3]);
     }
 
     #[test]
     fn packet_ids_skip_ids_still_in_flight() {
-        let mut outbox = Outbox {
-            last_packet_id: u16::MAX - 1,
-            ..Outbox::default()
-        };
-        for _ in 0..3 {
-            outbox.push(message(QoS::AtLeastOnce), Instant::now(), 10);
-        }
+        let mut outbox = outbox_with(&[QoS::AtLeastOnce; 3]);
+        outbox.last_packet_id = u16::MAX - 1;
         let limits = Limits {
             receive_maximum: 10,
             ..LIMITS
@@ -335,19 +403,14 @@ mod tests {
     #[test]
     fn drops_messages_larger_than_the_client_accepts() {
         let mut outbox = Outbox::default();
-        outbox.push(
-            Publish {
-                qos: QoS::AtLeastOnce,
-                ..Publish::new("a/b", vec![0; 2048])
-            },
-            Instant::now(),
-            10,
-        );
+        let large = Publish {
+            qos: QoS::AtLeastOnce,
+            ..Publish::new("a/b", vec![0; 2048])
+        };
+        outbox.push(large, Instant::now(), 10);
         outbox.push(message(QoS::AtLeastOnce), Instant::now(), 10);
 
-        let packets = drained(&mut outbox, &LIMITS);
-
-        assert_eq!(packets.len(), 1);
+        assert_eq!(drained(&mut outbox, &LIMITS).len(), 1);
         assert!(!outbox.acknowledge(1));
         assert!(outbox.acknowledge(2));
     }

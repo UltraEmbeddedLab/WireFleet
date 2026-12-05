@@ -893,3 +893,257 @@ async fn shutting_down_disconnects_every_client() {
     v5.assert_disconnected(ReasonCode::ServerShuttingDown).await;
     v311.assert_closed().await;
 }
+
+fn will(topic: &str, delay: u32) -> Will {
+    Will {
+        topic: topic.into(),
+        payload: Bytes::from_static(b"offline"),
+        qos: QoS::AtMostOnce,
+        retain: false,
+        properties: Properties {
+            will_delay_interval: (delay > 0).then_some(delay),
+            ..Properties::default()
+        },
+    }
+}
+
+async fn watch_status(address: SocketAddr) -> TestClient {
+    let mut watcher = TestClient::connected(address, V5, "watcher").await;
+    watcher.subscribe("status/#", QoS::AtMostOnce).await;
+    watcher
+}
+
+#[tokio::test]
+async fn a_clean_session_ends_when_another_connection_takes_its_client_id() {
+    let (_broker, address) = broker().await;
+    let mut first = TestClient::connected(address, V311, "device").await;
+    first.subscribe("commands", QoS::AtLeastOnce).await;
+
+    let (_second, connack) = TestClient::connect(address, persistent(V311, "device")).await;
+
+    assert!(!connack.session_present);
+}
+
+#[tokio::test]
+async fn another_user_cannot_resume_a_session() {
+    let (_broker, address) = broker().await;
+    let alice = Connect {
+        username: Some("alice".into()),
+        ..persistent(V5, "shared-id")
+    };
+    TestClient::connected_with(address, alice).await.disconnect().await;
+
+    let mallory = Connect {
+        username: Some("mallory".into()),
+        ..persistent(V5, "shared-id")
+    };
+    let (_client, connack) = TestClient::connect(address, mallory).await;
+
+    assert!(!connack.session_present);
+}
+
+#[tokio::test]
+async fn a_takeover_publishes_a_will_without_delay() {
+    let (_broker, address) = broker().await;
+    let mut watcher = watch_status(address).await;
+    let connect = Connect {
+        will: Some(will("status/device", 0)),
+        ..Connect::new(V5, "device")
+    };
+    let mut first = TestClient::connected_with(address, connect).await;
+
+    let _second = TestClient::connected(address, V5, "device").await;
+
+    first.assert_disconnected(ReasonCode::SessionTakenOver).await;
+    assert_eq!(watcher.receive_publish().await.payload, "offline");
+}
+
+#[tokio::test]
+async fn resuming_within_the_will_delay_cancels_the_will_for_good() {
+    let (_broker, address) = broker().await;
+    let mut watcher = watch_status(address).await;
+    let connect = Connect {
+        will: Some(will("status/device", 1)),
+        ..persistent(V5, "device")
+    };
+    drop(TestClient::connected_with(address, connect).await);
+    sleep(Duration::from_millis(200)).await;
+
+    let mut short_lived = persistent(V5, "device");
+    short_lived.properties.session_expiry_interval = Some(0);
+    TestClient::connected_with(address, short_lived)
+        .await
+        .disconnect()
+        .await;
+
+    sleep(Duration::from_millis(1500)).await;
+    watcher.assert_silent().await;
+}
+
+#[tokio::test]
+async fn a_clean_start_publishes_the_delayed_will_of_the_session_it_ends() {
+    let (_broker, address) = broker().await;
+    let mut watcher = watch_status(address).await;
+    let connect = Connect {
+        will: Some(will("status/device", 30)),
+        ..persistent(V5, "device")
+    };
+    drop(TestClient::connected_with(address, connect).await);
+    sleep(Duration::from_millis(200)).await;
+
+    let _fresh = TestClient::connected(address, V5, "device").await;
+
+    assert_eq!(watcher.receive_publish().await.payload, "offline");
+}
+
+#[tokio::test]
+async fn limits_the_subscriptions_of_a_client() {
+    let (_broker, address) = start(Config {
+        max_subscriptions: 2,
+        ..Config::default()
+    })
+    .await;
+    let mut client = TestClient::connected(address, V5, "client").await;
+
+    assert_eq!(client.subscribe("a", QoS::AtMostOnce).await, ReasonCode::Success);
+    assert_eq!(client.subscribe("b", QoS::AtMostOnce).await, ReasonCode::Success);
+    assert_eq!(client.subscribe("a", QoS::AtLeastOnce).await, ReasonCode::GrantedQoS1);
+    assert_eq!(client.subscribe("c", QoS::AtMostOnce).await, ReasonCode::QuotaExceeded);
+}
+
+#[tokio::test]
+async fn expired_retained_messages_free_their_place() {
+    let (_broker, address) = start(Config {
+        max_retained_messages: 1,
+        ..Config::default()
+    })
+    .await;
+    let mut publisher = TestClient::connected(address, V5, "publisher").await;
+    let mut expiring = Publish {
+        qos: QoS::AtLeastOnce,
+        retain: true,
+        ..Publish::new("first", "1")
+    };
+    expiring.properties.message_expiry_interval = Some(1);
+    assert_eq!(publisher.publish(expiring).await, ReasonCode::Success);
+
+    let second = Publish {
+        qos: QoS::AtLeastOnce,
+        retain: true,
+        ..Publish::new("second", "2")
+    };
+    assert_eq!(publisher.publish(second.clone()).await, ReasonCode::QuotaExceeded);
+
+    sleep(Duration::from_millis(1300)).await;
+    assert_eq!(publisher.publish(second).await, ReasonCode::Success);
+}
+
+#[tokio::test]
+async fn no_local_subscriptions_skip_retained_messages_the_client_published() {
+    let (_broker, address) = broker().await;
+    let mut client = TestClient::connected(address, V5, "client").await;
+    client
+        .publish(Publish {
+            retain: true,
+            ..Publish::new("state", "mine")
+        })
+        .await;
+
+    let mut subscription = Subscription::new("state", QoS::AtMostOnce);
+    subscription.options.no_local = true;
+    client.subscribe_with(subscription, Properties::default()).await;
+
+    client.assert_silent().await;
+}
+
+#[tokio::test]
+async fn clients_may_not_send_subscription_identifiers() {
+    let (_broker, address) = broker().await;
+    let mut client = TestClient::connected(address, V5, "client").await;
+    let mut publish = Publish::new("a", "b");
+    publish.properties.subscription_identifiers = vec![1];
+
+    client.send(Packet::Publish(publish)).await;
+
+    client.assert_disconnected(ReasonCode::ProtocolError).await;
+}
+
+#[tokio::test]
+async fn refuses_topics_deeper_than_the_level_limit() {
+    let (_broker, address) = broker().await;
+    let mut client = TestClient::connected(address, V5, "client").await;
+    let too_deep = vec!["level"; topic::MAX_LEVELS + 1].join("/");
+
+    assert_eq!(
+        client.subscribe(&too_deep, QoS::AtMostOnce).await,
+        ReasonCode::TopicFilterInvalid
+    );
+    assert_eq!(
+        client.publish(qos(QoS::AtLeastOnce, Publish::new(too_deep, "x"))).await,
+        ReasonCode::TopicNameInvalid
+    );
+}
+
+#[tokio::test]
+async fn a_refused_qos_2_message_frees_its_packet_identifier() {
+    let (_broker, address) = broker().await;
+    let mut subscriber = TestClient::connected(address, V5, "subscriber").await;
+    subscriber.subscribe("values", QoS::AtMostOnce).await;
+    let mut publisher = TestClient::connected(address, V5, "publisher").await;
+    let message = |payload: &'static str| Publish {
+        qos: QoS::ExactlyOnce,
+        packet_id: 5,
+        ..Publish::new("values", payload)
+    };
+
+    publisher.send(Packet::Publish(message("invalid"))).await;
+    assert_eq!(
+        publisher.receive().await,
+        Packet::PubRec(Ack::with_reason(5, ReasonCode::PayloadFormatInvalid))
+    );
+    publisher.send(Packet::Publish(message("valid"))).await;
+    assert_eq!(publisher.receive().await, Packet::PubRec(Ack::new(5)));
+
+    assert_eq!(subscriber.receive_publish().await.payload, "valid");
+}
+
+#[tokio::test]
+async fn closes_connections_that_stop_reading() {
+    let broker = Broker::new(
+        Config {
+            write_timeout: Duration::from_millis(300),
+            ..Config::default()
+        },
+        TestHandler,
+    );
+    let (client_end, broker_end) = tokio::io::duplex(64 * 1024);
+    let serving = broker.clone();
+    tokio::spawn(
+        async move { connection::run(serving, broker_end, "127.0.0.1:1883".parse().unwrap(), Vec::new()).await },
+    );
+    let mut stalled = PacketStream::new(client_end, V311, usize::MAX);
+    stalled
+        .write(&Packet::Connect(Box::new(Connect::new(V311, "stalled"))))
+        .await
+        .unwrap();
+    assert!(matches!(stalled.read().await.unwrap(), Some(Packet::ConnAck(_))));
+    let subscribe = Subscribe {
+        packet_id: 1,
+        subscriptions: vec![Subscription::new("bulk", QoS::AtMostOnce)],
+        properties: Properties::default(),
+    };
+    stalled.write(&Packet::Subscribe(subscribe)).await.unwrap();
+    assert!(matches!(stalled.read().await.unwrap(), Some(Packet::SubAck(_))));
+
+    for _ in 0..4 {
+        broker.publish(Publish::new("bulk", vec![0; 64 * 1024])).unwrap();
+    }
+
+    for _ in 0..30 {
+        if broker.connected_clients().is_empty() {
+            return;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the broker kept a client that stopped reading");
+}

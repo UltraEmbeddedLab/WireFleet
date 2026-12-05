@@ -20,16 +20,19 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 
 use crate::Error;
-use crate::packet::{ProtocolVersion, Publish, QoS, ReasonCode, RetainHandling, Subscription};
+use crate::packet::{ProtocolVersion, Publish, QoS, ReasonCode, RetainHandling, Subscription, Will};
 use crate::tls::{CertificateDer, ServerConfig};
 use crate::topic;
-use session::Session;
+use session::{PendingWill, Session};
 use subscriptions::{Subscriber, SubscriptionTree};
+
+/// How often delayed wills are published, offline sessions expire and retained messages expire.
+const SWEEP_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -38,6 +41,9 @@ pub struct Config {
     pub max_packet_size: usize,
     /// How long a new connection may take to finish its TLS handshake and send CONNECT.
     pub connect_timeout: Duration,
+    /// How long writing to a client may stall, such as when it stops reading, before the broker
+    /// closes the connection.
+    pub write_timeout: Duration,
     /// Tells MQTT 5.0 clients that ask for a longer (or no) keep alive to use this one instead.
     pub max_keep_alive: Option<u16>,
     /// How many incoming QoS 2 messages a client may have unreleased at once.
@@ -45,6 +51,8 @@ pub struct Config {
     /// How many outgoing QoS 1 and 2 messages may wait for acknowledgement per client.
     pub max_inflight: u16,
     pub max_queued_messages: usize,
+    /// How many topic filters one client may subscribe to.
+    pub max_subscriptions: usize,
     pub max_retained_messages: usize,
     /// Caps how long sessions outlive their connection, including MQTT 3.1.1 persistent sessions.
     pub max_session_expiry: Duration,
@@ -57,10 +65,12 @@ impl Default for Config {
             max_connections: 10_000,
             max_packet_size: 1024 * 1024,
             connect_timeout: Duration::from_secs(10),
+            write_timeout: Duration::from_secs(30),
             max_keep_alive: None,
             receive_maximum: 100,
             max_inflight: 32,
             max_queued_messages: 1000,
+            max_subscriptions: 100,
             max_retained_messages: 10_000,
             max_session_expiry: Duration::from_secs(2 * 60 * 60),
             topic_alias_maximum: 16,
@@ -91,11 +101,13 @@ pub struct ClientInfo {
 
 /// The application's side of the broker.
 ///
+/// Sessions belong to a client id and a user name: a client resumes a session only with both.
 /// Will messages are authorized with [`can_publish`](Handler::can_publish) when the client connects
 /// and are not passed to [`published`](Handler::published).
 pub trait Handler: Send + Sync + 'static {
     /// Accepts the connection, or refuses it with a reason such as
-    /// [`ReasonCode::BadUserNameOrPassword`].
+    /// [`ReasonCode::BadUserNameOrPassword`]. Bind the client id to the credentials, so one client
+    /// cannot take over another's connection.
     fn authenticate(&self, request: &ConnectRequest<'_>) -> impl Future<Output = Result<(), ReasonCode>> + Send;
 
     fn can_publish(&self, _client: &ClientInfo, _topic: &str) -> bool {
@@ -168,9 +180,9 @@ impl<H: Handler> Broker<H> {
         Self {
             inner: Arc::new(Inner {
                 connections: Arc::new(Semaphore::new(config.max_connections)),
+                state: Mutex::new(State::new(config.clone())),
                 config,
                 handler,
-                state: Mutex::new(State::default()),
                 shutdown: watch::Sender::new(false),
                 last_connection_id: AtomicU64::new(0),
                 started: Instant::now(),
@@ -211,8 +223,7 @@ impl<H: Handler> Broker<H> {
         if !topic::is_valid_name(&publish.topic) {
             return Err(Error::InvalidTopic(publish.topic));
         }
-        self.lock().publish(publish, None, &self.inner.config);
-        Ok(())
+        self.lock().publish(publish, None).map_err(Error::Rejected)
     }
 
     /// The ids of the clients that are connected right now.
@@ -238,6 +249,8 @@ impl<H: Handler> Broker<H> {
     {
         let mut connections = JoinSet::new();
         let mut shutdown = self.inner.shutdown.subscribe();
+        let mut sweep = interval(SWEEP_INTERVAL);
+        sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         loop {
             tokio::select! {
@@ -261,13 +274,16 @@ impl<H: Handler> Broker<H> {
                     connections.spawn(async move {
                         let _permit = permit;
                         match timeout(broker.inner.config.connect_timeout, handshake).await {
-                            Ok(Ok((stream, certificates))) => connection::run(broker, stream, address, certificates).await,
+                            Ok(Ok((stream, certificates))) => {
+                                connection::run(broker, stream, address, certificates).await;
+                            }
                             Ok(Err(error)) => debug!(%address, %error, "MQTT handshake failed"),
                             Err(_) => debug!(%address, "MQTT handshake timed out"),
                         }
                     });
                 }
                 Some(_) = connections.join_next() => {}
+                _ = sweep.tick() => self.lock().sweep(),
                 () = stopped(&mut shutdown) => break,
             }
         }
@@ -288,54 +304,158 @@ impl<H: Handler> Broker<H> {
     }
 }
 
+/// The will of a connection that closed without a normal DISCONNECT.
+struct LastWill {
+    publish: Publish,
+    delay: Duration,
+}
+
+impl From<Will> for LastWill {
+    fn from(will: Will) -> Self {
+        let delay = Duration::from_secs(will.properties.will_delay_interval.unwrap_or(0).into());
+        let mut properties = will.properties;
+        properties.will_delay_interval = None;
+
+        Self {
+            publish: Publish {
+                dup: false,
+                qos: will.qos,
+                retain: will.retain,
+                topic: will.topic,
+                packet_id: 0,
+                payload: will.payload,
+                properties,
+            },
+            delay,
+        }
+    }
+}
+
 struct Retained {
     publish: Publish,
     stored_at: Instant,
+    publisher: Option<String>,
 }
 
-#[derive(Default)]
+impl Retained {
+    fn has_expired(&self) -> bool {
+        self.publish
+            .properties
+            .message_expiry_interval
+            .is_some_and(|interval| self.stored_at.elapsed().as_secs() >= u64::from(interval))
+    }
+}
+
+/// The session a connection received.
+#[derive(Clone, Copy)]
+struct Attached {
+    session_present: bool,
+    /// The id of the connection that started the session, which tells a resumed session from a new
+    /// one under the same client id.
+    incarnation: u64,
+}
+
 struct State {
+    config: Config,
     sessions: HashMap<String, Session>,
     subscriptions: SubscriptionTree,
     retained: HashMap<String, Retained>,
 }
 
 impl State {
-    /// Gives the session of `client_id` to a new connection, returning whether a session was
+    fn new(config: Config) -> Self {
+        Self {
+            config,
+            sessions: HashMap::new(),
+            subscriptions: SubscriptionTree::default(),
+            retained: HashMap::new(),
+        }
+    }
+
+    /// Gives the session of a client id to a new connection and returns whether a session was
     /// present. A connection that still owned it is woken up to find out it was taken over.
+    ///
+    /// The session survives only for a client that does not ask for a clean start, connects with
+    /// the same user name, and whose session was meant to outlive its connection; a pending will
+    /// is then dropped [MQTT-3.1.3-9]. Otherwise the session ends, which publishes that will.
     fn attach(
         &mut self,
-        client_id: &str,
+        client: &ClientInfo,
         connection_id: u64,
         wake: Arc<Notify>,
         clean_start: bool,
         expiry: Duration,
-    ) -> bool {
-        if let Some(previous) = self.sessions.get_mut(client_id).and_then(|session| session.wake.take()) {
-            previous.notify_one();
-        }
-        if clean_start {
-            self.end_session(client_id);
+    ) -> Attached {
+        if let Some(session) = self.sessions.get_mut(&client.id) {
+            if let Some(previous) = session.wake.take() {
+                previous.notify_one();
+            }
+            let resumable = !clean_start && !session.expiry.is_zero() && session.username == client.username;
+            if resumable {
+                session.will = None;
+            } else {
+                self.end_session(&client.id);
+            }
         }
 
-        let session_present = self.sessions.contains_key(client_id);
-        let session = self.sessions.entry(client_id.to_owned()).or_default();
+        let session_present = self.sessions.contains_key(&client.id);
+        let session = self.sessions.entry(client.id.clone()).or_insert_with(|| Session {
+            incarnation: connection_id,
+            ..Session::default()
+        });
         session.wake = Some(wake);
         session.owner = connection_id;
+        session.username.clone_from(&client.username);
         session.expiry = expiry;
-        session_present
+        session.expires_at = None;
+        session.outbox.resume();
+
+        Attached {
+            session_present,
+            incarnation: session.incarnation,
+        }
     }
 
-    /// Marks the client offline, returning how long its session lives on. `None` means another
-    /// connection took the session over.
-    fn detach(&mut self, client_id: &str, connection_id: u64) -> Option<Duration> {
-        let session = self.owned_session(client_id, connection_id)?;
+    /// Marks the client offline after its connection closed, and publishes its will now, after its
+    /// delay, or not at all if a new connection resumed the session first [MQTT-3.1.2-8].
+    fn detach(&mut self, client_id: &str, connection_id: u64, incarnation: u64, will: Option<LastWill>) {
+        let now = Instant::now();
+        let Some(session) = self.sessions.get_mut(client_id) else {
+            if let Some(will) = will {
+                self.publish_will(will.publish, client_id);
+            }
+            return;
+        };
+
+        if session.owner != connection_id {
+            let resumed = session.incarnation == incarnation;
+            if let Some(will) = will.filter(|will| will.delay.is_zero() || !resumed) {
+                self.publish_will(will.publish, client_id);
+            }
+            return;
+        }
+
         session.wake = None;
         let expiry = session.expiry;
-        if expiry.is_zero() {
-            self.end_session(client_id);
+        match will {
+            Some(will) if !will.delay.min(expiry).is_zero() => {
+                session.will = Some(PendingWill {
+                    publish: will.publish,
+                    due: now + will.delay.min(expiry),
+                });
+            }
+            Some(will) => self.publish_will(will.publish, client_id),
+            None => {}
         }
-        Some(expiry)
+
+        match expiry.is_zero() {
+            true => self.end_session(client_id),
+            false => {
+                if let Some(session) = self.sessions.get_mut(client_id) {
+                    session.expires_at = Some(now + expiry);
+                }
+            }
+        }
     }
 
     fn owned_session(&mut self, client_id: &str, connection_id: u64) -> Option<&mut Session> {
@@ -344,51 +464,92 @@ impl State {
             .filter(|session| session.owner == connection_id)
     }
 
-    fn expire_session(&mut self, client_id: &str, connection_id: u64) {
-        if self
+    /// Publishes the wills whose delay passed, ends offline sessions that expired and drops
+    /// expired retained messages.
+    fn sweep(&mut self) {
+        let now = Instant::now();
+        let due_wills: Vec<String> = self
             .sessions
-            .get(client_id)
-            .is_some_and(|session| session.owner == connection_id && session.wake.is_none())
-        {
-            self.end_session(client_id);
-        }
-    }
-
-    fn end_session(&mut self, client_id: &str) {
-        if let Some(session) = self.sessions.remove(client_id) {
-            for filter in session.subscriptions.keys() {
-                self.subscriptions.remove(filter, client_id);
+            .iter()
+            .filter(|(_, session)| session.will.as_ref().is_some_and(|will| will.due <= now))
+            .map(|(client_id, _)| client_id.clone())
+            .collect();
+        for client_id in due_wills {
+            if let Some(will) = self
+                .sessions
+                .get_mut(&client_id)
+                .and_then(|session| session.will.take())
+            {
+                self.publish_will(will.publish, &client_id);
             }
         }
+
+        let expired: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.wake.is_none() && session.expires_at.is_some_and(|at| at <= now))
+            .map(|(client_id, _)| client_id.clone())
+            .collect();
+        for client_id in expired {
+            self.end_session(&client_id);
+        }
+
+        self.retained.retain(|_, retained| !retained.has_expired());
     }
 
-    fn subscribe(&mut self, client_id: &str, subscription: &Subscription, identifier: Option<u32>, queue_limit: usize) {
+    /// Removes a session with its subscriptions and publishes the will it still held.
+    fn end_session(&mut self, client_id: &str) {
+        let Some(session) = self.sessions.remove(client_id) else {
+            return;
+        };
+        for filter in session.subscriptions.keys() {
+            self.subscriptions.remove(filter, client_id);
+        }
+        if let Some(will) = session.will {
+            self.publish_will(will.publish, client_id);
+        }
+    }
+
+    fn publish_will(&mut self, publish: Publish, client_id: &str) {
+        if let Err(reason) = self.publish(publish, Some(client_id)) {
+            warn!(client = client_id, ?reason, "dropped a will message");
+        }
+    }
+
+    /// Adds or replaces a subscription and queues the retained messages it asks for. Returns the
+    /// SUBACK reason for it.
+    fn subscribe(&mut self, client_id: &str, subscription: &Subscription, identifier: Option<u32>) -> ReasonCode {
+        let Some(session) = self.sessions.get_mut(client_id) else {
+            return ReasonCode::UnspecifiedError;
+        };
+        let new = !session.subscriptions.contains_key(&subscription.filter);
+        if new && session.subscriptions.len() >= self.config.max_subscriptions {
+            return ReasonCode::QuotaExceeded;
+        }
+
         let subscriber = Subscriber {
             options: subscription.options,
             identifier,
         };
-        let existed = self.subscriptions.insert(&subscription.filter, client_id, subscriber);
-        let Some(session) = self.sessions.get_mut(client_id) else {
-            return;
-        };
         session.subscriptions.insert(subscription.filter.clone(), subscriber);
+        self.subscriptions.insert(&subscription.filter, client_id, subscriber);
 
         let send_retained = match subscription.options.retain_handling {
             RetainHandling::OnSubscribe => true,
-            RetainHandling::OnNewSubscription => !existed,
+            RetainHandling::OnNewSubscription => new,
             RetainHandling::Never => false,
         };
-        if !send_retained {
-            return;
-        }
-        for retained in self
-            .retained
-            .values()
-            .filter(|retained| topic::matches(&subscription.filter, &retained.publish.topic))
-        {
+        let retained = self.retained.values().filter(|retained| {
+            send_retained
+                && topic::matches(&subscription.filter, &retained.publish.topic)
+                && !(subscription.options.no_local && retained.publisher.as_deref() == Some(client_id))
+        });
+        for retained in retained {
             let message = deliverable(&retained.publish, subscription.options.qos, identifier);
-            session.enqueue(message, retained.stored_at, queue_limit);
+            session.enqueue(message, retained.stored_at, self.config.max_queued_messages);
         }
+
+        ReasonCode::granted(subscription.options.qos)
     }
 
     fn unsubscribe(&mut self, client_id: &str, filter: &str) -> bool {
@@ -398,31 +559,38 @@ impl State {
         self.subscriptions.remove(filter, client_id)
     }
 
-    fn publish(&mut self, publish: Publish, from: Option<&str>, config: &Config) {
+    /// Retains the message if asked to and routes it to the subscribers.
+    fn publish(&mut self, publish: Publish, from: Option<&str>) -> Result<(), ReasonCode> {
         if publish.retain {
-            self.retain(&publish, config);
+            self.retain(&publish, from)?;
         }
-        self.route(&publish, from, config);
+        self.route(&publish, from);
+        Ok(())
     }
 
-    fn retain(&mut self, publish: &Publish, config: &Config) {
+    fn retain(&mut self, publish: &Publish, from: Option<&str>) -> Result<(), ReasonCode> {
         if publish.payload.is_empty() {
             self.retained.remove(&publish.topic);
-            return;
+            return Ok(());
         }
-        if self.retained.len() >= config.max_retained_messages && !self.retained.contains_key(&publish.topic) {
-            warn!(topic = %publish.topic, "dropped a retained message: the retained message limit is reached");
-            return;
+        if self.retained.len() >= self.config.max_retained_messages && !self.retained.contains_key(&publish.topic) {
+            self.retained.retain(|_, retained| !retained.has_expired());
+            if self.retained.len() >= self.config.max_retained_messages {
+                warn!(topic = %publish.topic, "refused a retained message: the retained message limit is reached");
+                return Err(ReasonCode::QuotaExceeded);
+            }
         }
 
         let retained = Retained {
             publish: deliverable(publish, publish.qos, None),
             stored_at: Instant::now(),
+            publisher: from.map(str::to_owned),
         };
         self.retained.insert(publish.topic.clone(), retained);
+        Ok(())
     }
 
-    fn route(&mut self, publish: &Publish, from: Option<&str>, config: &Config) {
+    fn route(&mut self, publish: &Publish, from: Option<&str>) {
         let mut deliveries: HashMap<&str, Delivery> = HashMap::new();
         for (client_id, subscriber) in self.subscriptions.matches(&publish.topic) {
             if subscriber.options.no_local && from == Some(client_id) {
@@ -436,7 +604,7 @@ impl State {
             let Some(session) = self.sessions.get_mut(client_id) else {
                 continue;
             };
-            if !session.enqueue(delivery.message(publish), now, config.max_queued_messages) {
+            if !session.enqueue(delivery.message(publish), now, self.config.max_queued_messages) {
                 warn!(client = client_id, topic = %publish.topic, "dropped a message: the client's queue is full");
             }
         }

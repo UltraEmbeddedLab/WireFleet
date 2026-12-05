@@ -164,6 +164,7 @@ fn connack_maps_reason_codes_to_311_return_codes() {
         Some(Packet::ConnAck(ConnAck::new(ReasonCode::NotAuthorized, false)))
     );
     assert_malformed(&[0x20, 0x02, 0x02, 0x00], ProtocolVersion::V311);
+    assert_protocol_error(&[0x20, 0x03, 0x00, 0x01, 0x00], ProtocolVersion::V5);
 }
 
 #[test]
