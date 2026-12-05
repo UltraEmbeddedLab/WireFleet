@@ -1,6 +1,6 @@
 //! An MQTT 3.1.1 and 5.0 client.
 //!
-//! [`Client::connect`] sends CONNECT over any byte stream, such as TCP or TLS, and
+//! [`Client::connect`] sends CONNECT over any byte stream, such as TCP or [TLS](crate::tls), and
 //! hands the connection to a background task. [`Client`] sends requests to that task and waits for
 //! their acknowledgements, while [`Events`] yields the messages the server delivers. Keep receiving
 //! events: a full event queue pauses the connection until there is room again.
@@ -18,9 +18,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, ToSocketAddrs};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::pki_types::ServerName;
 
 use crate::Error;
 use crate::packet::{Connect, Packet, ProtocolVersion, Publish, ReasonCode, SubAck, Subscription, UnsubAck};
+use crate::tls::ClientConfig;
 use crate::transport::PacketStream;
 use driver::{Driver, Request};
 
@@ -64,6 +67,21 @@ impl Client {
     pub async fn connect_tcp(address: impl ToSocketAddrs, connect: Connect) -> Result<(Self, Events), Error> {
         let stream = TcpStream::connect(address).await?;
         stream.set_nodelay(true)?;
+        Self::connect(stream, connect).await
+    }
+
+    /// Connects over TLS, checking that the server's certificate is valid for `server_name`.
+    pub async fn connect_tls(
+        address: impl ToSocketAddrs,
+        server_name: &str,
+        config: Arc<ClientConfig>,
+        connect: Connect,
+    ) -> Result<(Self, Events), Error> {
+        let server_name = ServerName::try_from(server_name.to_owned())
+            .map_err(|_| Error::InvalidRequest("the server name is not a valid DNS name or IP address"))?;
+        let stream = TcpStream::connect(address).await?;
+        stream.set_nodelay(true)?;
+        let stream = TlsConnector::from(config).connect(server_name, stream).await?;
         Self::connect(stream, connect).await
     }
 

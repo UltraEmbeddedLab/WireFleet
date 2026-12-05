@@ -21,10 +21,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
+use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 
 use crate::Error;
 use crate::packet::{ProtocolVersion, Publish, QoS, ReasonCode, RetainHandling, Subscription};
+use crate::tls::{CertificateDer, ServerConfig};
 use crate::topic;
 use session::Session;
 use subscriptions::{Subscriber, SubscriptionTree};
@@ -74,6 +76,8 @@ pub struct ConnectRequest<'a> {
     pub password: Option<&'a [u8]>,
     pub protocol: ProtocolVersion,
     pub address: SocketAddr,
+    /// The certificate chain a TLS client presented, leaf first; empty without mutual TLS.
+    pub peer_certificates: &'a [CertificateDer<'static>],
 }
 
 /// A connected client, as the [`Handler`] sees it.
@@ -184,7 +188,22 @@ impl<H: Handler> Broker<H> {
 
     /// Accepts plain TCP connections until [`shutdown`](Self::shutdown), then waits for them to close.
     pub async fn serve(&self, listener: TcpListener) {
-        self.accept(listener, |stream| async move { Ok(stream) }).await;
+        self.accept(listener, |stream| async move { Ok((stream, Vec::new())) })
+            .await;
+    }
+
+    /// Accepts TLS connections until [`shutdown`](Self::shutdown), then waits for them to close.
+    pub async fn serve_tls(&self, listener: TcpListener, config: Arc<ServerConfig>) {
+        let acceptor = TlsAcceptor::from(config);
+        self.accept(listener, move |stream| {
+            let handshake = acceptor.accept(stream);
+            async move {
+                let stream = handshake.await?;
+                let certificates = stream.get_ref().1.peer_certificates().unwrap_or_default().to_vec();
+                Ok((stream, certificates))
+            }
+        })
+        .await;
     }
 
     /// Publishes a message as the application, such as a command for a device.
@@ -214,7 +233,7 @@ impl<H: Handler> Broker<H> {
     async fn accept<S, F, Fut>(&self, listener: TcpListener, handshake: F)
     where
         F: Fn(TcpStream) -> Fut,
-        Fut: Future<Output = io::Result<S>> + Send + 'static,
+        Fut: Future<Output = io::Result<(S, Vec<CertificateDer<'static>>)>> + Send + 'static,
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let mut connections = JoinSet::new();
@@ -242,7 +261,7 @@ impl<H: Handler> Broker<H> {
                     connections.spawn(async move {
                         let _permit = permit;
                         match timeout(broker.inner.config.connect_timeout, handshake).await {
-                            Ok(Ok(stream)) => connection::run(broker, stream, address).await,
+                            Ok(Ok((stream, certificates))) => connection::run(broker, stream, address, certificates).await,
                             Ok(Err(error)) => debug!(%address, %error, "MQTT handshake failed"),
                             Err(_) => debug!(%address, "MQTT handshake timed out"),
                         }

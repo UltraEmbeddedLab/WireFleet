@@ -15,6 +15,7 @@ use crate::packet::{
     Ack, ConnAck, Connect, DecodeError, Disconnect, Packet, Properties, ProtocolVersion, Publish, QoS, ReasonCode,
     SubAck, Subscribe, UnsubAck, Unsubscribe, Will,
 };
+use crate::tls::CertificateDer;
 use crate::topic::{self, TopicAliases};
 use crate::transport::PacketStream;
 
@@ -34,8 +35,12 @@ enum Exit {
     Closed(ReasonCode),
 }
 
-pub(super) async fn run<H, S>(broker: Broker<H>, stream: S, address: SocketAddr)
-where
+pub(super) async fn run<H, S>(
+    broker: Broker<H>,
+    stream: S,
+    address: SocketAddr,
+    certificates: Vec<CertificateDer<'static>>,
+) where
     H: Handler,
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -60,7 +65,8 @@ where
         Ok(Ok(None)) | Err(_) => return,
     };
 
-    let Some((mut connection, connack)) = Connection::open(broker, stream, connect, address).await else {
+    let Some((mut connection, connack)) = Connection::open(broker, stream, connect, address, &certificates).await
+    else {
         return;
     };
     let exit = connection.serve(connack).await;
@@ -97,6 +103,7 @@ where
         mut stream: PacketStream<S>,
         connect: Connect,
         address: SocketAddr,
+        certificates: &[CertificateDer<'static>],
     ) -> Option<(Self, ConnAck)> {
         stream.version = connect.protocol;
         let id = broker.next_connection_id();
@@ -121,7 +128,7 @@ where
             address,
         };
 
-        if let Err(reason) = authorize(&broker, &connect, &client).await {
+        if let Err(reason) = authorize(&broker, &connect, &client, certificates).await {
             info!(client = %client.id, %address, ?reason, "refused an MQTT connection");
             refuse(&mut stream, reason).await;
             return None;
@@ -525,7 +532,12 @@ async fn accept<H: Handler>(broker: &Broker<H>, client: &ClientInfo, publish: Pu
 }
 
 /// Accepts the credentials and the will topic.
-async fn authorize<H: Handler>(broker: &Broker<H>, connect: &Connect, client: &ClientInfo) -> Result<(), ReasonCode> {
+async fn authorize<H: Handler>(
+    broker: &Broker<H>,
+    connect: &Connect,
+    client: &ClientInfo,
+    certificates: &[CertificateDer<'static>],
+) -> Result<(), ReasonCode> {
     let handler = &broker.inner.handler;
     let request = ConnectRequest {
         client_id: &client.id,
@@ -533,6 +545,7 @@ async fn authorize<H: Handler>(broker: &Broker<H>, connect: &Connect, client: &C
         password: connect.password.as_deref(),
         protocol: connect.protocol,
         address: client.address,
+        peer_certificates: certificates,
     };
     handler.authenticate(&request).await?;
 

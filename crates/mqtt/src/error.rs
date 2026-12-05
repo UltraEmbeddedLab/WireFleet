@@ -12,6 +12,10 @@ pub enum Error {
     Decode(#[from] DecodeError),
     #[error(transparent)]
     Encode(#[from] EncodeError),
+    #[error(transparent)]
+    Tls(#[from] rustls::Error),
+    #[error("invalid PEM: {0}")]
+    Pem(#[from] rustls::pki_types::pem::Error),
     #[error("`{0}` is not a valid topic name")]
     InvalidTopic(String),
     #[error("the server refused the connection: {0:?}")]
