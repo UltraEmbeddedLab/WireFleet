@@ -3,6 +3,7 @@ import { Check, Copy, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableI
 import { useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
+import { CertificateSetting, IssuedCertificatePanel, type IssuedCertificate } from '@/components/DeviceCertificate';
 import DeviceStatus from '@/components/DeviceStatus';
 import { PendingNote } from '@/components/widgets/ControlWidgets';
 import EmptyState from '@/components/EmptyState';
@@ -21,10 +22,22 @@ interface Props {
     variables: Variable[];
     canManage: boolean;
     token?: string;
+    certificate?: IssuedCertificate;
+    certificatesEnabled: boolean;
     mqtt: MqttEndpoint;
 }
 
-export default function Show({ device, template, workspace, variables, canManage, token, mqtt }: Props) {
+export default function Show({
+    device,
+    template,
+    workspace,
+    variables,
+    canManage,
+    token,
+    certificate,
+    certificatesEnabled,
+    mqtt,
+}: Props) {
     useLiveUpdates(workspace.id, ['device', 'variables'], device.id);
 
     return (
@@ -35,6 +48,7 @@ export default function Show({ device, template, workspace, variables, canManage
             workspaceId={workspace.id}
         >
             {token && <Credentials device={device} token={token} />}
+            {certificate && <IssuedCertificatePanel device={device} issued={certificate} />}
 
             <dl className="grid gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 shadow-xs sm:grid-cols-3">
                 <Detail label="Device ID" value={device.id} mono />
@@ -71,12 +85,14 @@ export default function Show({ device, template, workspace, variables, canManage
 
             <ConnectDevice device={device} variables={variables} mqtt={mqtt} />
 
-            {canManage && !token && <DeviceSettings device={device} />}
+            {canManage && !token && !certificate && (
+                <DeviceSettings device={device} certificatesEnabled={certificatesEnabled} />
+            )}
         </AppLayout>
     );
 }
 
-function DeviceSettings({ device }: { device: Device }) {
+function DeviceSettings({ device, certificatesEnabled }: { device: Device; certificatesEnabled: boolean }) {
     return (
         <section className="flex flex-col gap-4">
             <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
@@ -125,6 +141,8 @@ function DeviceSettings({ device }: { device: Device }) {
                     Replace token
                 </Link>
             </SettingRow>
+
+            <CertificateSetting device={device} enabled={certificatesEnabled} />
 
             <SettingRow
                 title="Delete device"

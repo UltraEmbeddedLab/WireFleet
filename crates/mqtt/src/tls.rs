@@ -14,6 +14,7 @@ pub use rustls::pki_types::CertificateDer;
 use rustls::pki_types::PrivateKeyDer;
 use rustls::pki_types::pem::{self, PemObject};
 use rustls::server::WebPkiClientVerifier;
+use rustls::server::danger::ClientCertVerifier;
 pub use rustls::{ClientConfig, RootCertStore, ServerConfig};
 
 use crate::Error;
@@ -54,21 +55,42 @@ pub fn public_roots() -> RootCertStore {
     RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
 }
 
-/// A server configuration that presents `identity`. With `client_roots`, every client must also
-/// present a certificate that one of them issued (mutual TLS).
-pub fn server_config(identity: Identity, client_roots: Option<RootCertStore>) -> Result<ServerConfig, Error> {
+/// Which clients present a certificate. A certificate a client presents must be issued by one of
+/// the roots; the broker's handler finds the verified chain in
+/// [`ConnectRequest::peer_certificates`](crate::broker::ConnectRequest).
+pub enum ClientAuth {
+    /// Clients present no certificate.
+    None,
+    /// Clients may present one, and the handler decides about those that don't, such as by their
+    /// password.
+    Optional(RootCertStore),
+    /// Every client presents one (mutual TLS).
+    Required(RootCertStore),
+}
+
+/// A server configuration that presents `identity`, and checks client certificates as
+/// `client_auth` says.
+pub fn server_config(identity: Identity, client_auth: ClientAuth) -> Result<ServerConfig, Error> {
     let builder = ServerConfig::builder_with_provider(provider()).with_safe_default_protocol_versions()?;
-    let builder = match client_roots {
-        Some(roots) => {
-            let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider())
-                .build()
-                .map_err(|error| rustls::Error::General(error.to_string()))?;
-            builder.with_client_cert_verifier(verifier)
-        }
-        None => builder.with_no_client_auth(),
+    let builder = match client_auth {
+        ClientAuth::None => builder.with_no_client_auth(),
+        ClientAuth::Optional(roots) => builder.with_client_cert_verifier(client_verifier(roots, true)?),
+        ClientAuth::Required(roots) => builder.with_client_cert_verifier(client_verifier(roots, false)?),
     };
 
     Ok(builder.with_single_cert(identity.certificate_chain, identity.private_key)?)
+}
+
+fn client_verifier(roots: RootCertStore, optional: bool) -> Result<Arc<dyn ClientCertVerifier>, Error> {
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider());
+    let verifier = match optional {
+        true => verifier.allow_unauthenticated(),
+        false => verifier,
+    };
+
+    Ok(verifier
+        .build()
+        .map_err(|error| rustls::Error::General(error.to_string()))?)
 }
 
 /// A client configuration that trusts `roots` and, for mutual TLS, presents `identity`.

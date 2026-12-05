@@ -6,7 +6,7 @@ use tracing::{error, warn};
 use wirefleet_mqtt::broker::{ClientInfo, ConnectRequest, Handler};
 use wirefleet_mqtt::packet::{Publish, ReasonCode};
 
-use super::{command, commands_topic, values_topic};
+use super::{command, commands_topic, fingerprint, values_topic};
 use crate::actions::{pending_commands, record_values};
 use crate::models::Device;
 
@@ -20,6 +20,16 @@ pub struct Gateway {
 impl Gateway {
     pub fn new(context: Context) -> Self {
         Self { context }
+    }
+
+    async fn find(
+        &self,
+        query: impl Future<Output = laravel::Result<Option<Device>>>,
+    ) -> Result<Option<Device>, ReasonCode> {
+        self.context.clone().scope(query).await.map_err(|error| {
+            error!(%error, "failed to look up an MQTT device");
+            ReasonCode::ServerUnavailable
+        })
     }
 
     /// Marks devices as seen now, such as the ones that stay connected without publishing.
@@ -46,29 +56,39 @@ impl Gateway {
 }
 
 impl Handler for Gateway {
+    /// A device proves who it is with its certificate, which TLS already verified, or else with its
+    /// token. A device that has a certificate can't connect with its token alone.
     async fn authenticate(&self, request: &ConnectRequest<'_>) -> Result<(), ReasonCode> {
-        let (Some(device_id), Some(token)) = (
-            request.username,
-            request.password.and_then(|password| std::str::from_utf8(password).ok()),
-        ) else {
-            return Err(ReasonCode::BadUserNameOrPassword);
-        };
-        if request.client_id != device_id {
+        if request.username.is_some_and(|username| username != request.client_id) {
             return Err(ReasonCode::ClientIdentifierNotValid);
         }
 
-        let device = self
-            .context
-            .clone()
-            .scope(Device::find_by_token(token))
-            .await
-            .map_err(|error| {
-                error!(%error, "failed to look up an MQTT device");
-                ReasonCode::ServerUnavailable
-            })?;
+        let device = match request.peer_certificates.first() {
+            Some(certificate) => {
+                let fingerprint = Some(fingerprint(certificate));
+                // Built inside the context: the query reaches for the database as soon as it's made...
+                self.find(async { Device::first_where(Device::certificate_fingerprint.eq(fingerprint)).await })
+                    .await?
+            }
+            None => {
+                let token = request
+                    .password
+                    .and_then(|password| std::str::from_utf8(password).ok())
+                    .ok_or(ReasonCode::BadUserNameOrPassword)?;
+                if request.username.is_none() {
+                    return Err(ReasonCode::BadUserNameOrPassword);
+                }
+                // Another device's token gets the same answer as a wrong one, so it tells nothing...
+                self.find(Device::find_by_token(token)).await?.filter(|device| {
+                    device.certificate_fingerprint.is_none() && device.id.to_string() == request.client_id
+                })
+            }
+        };
+
         match device {
-            Some(device) if device.id.to_string() == device_id => Ok(()),
-            _ => Err(ReasonCode::BadUserNameOrPassword),
+            Some(device) if device.id.to_string() == request.client_id => Ok(()),
+            Some(_) => Err(ReasonCode::ClientIdentifierNotValid),
+            None => Err(ReasonCode::BadUserNameOrPassword),
         }
     }
 

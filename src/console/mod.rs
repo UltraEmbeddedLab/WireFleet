@@ -1,4 +1,5 @@
 mod inspire;
+mod mqtt;
 
 use laravel::schedule::{self, Schedule};
 

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 use wirefleet_mqtt::broker::{AllowAll, Broker, Config};
-use wirefleet_mqtt::tls::{self, Identity};
+use wirefleet_mqtt::tls::{self, ClientAuth, Identity};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("MQTT on {address}");
 
     if let [_, tls_address, certificate, key] = &arguments[..] {
-        let config = tls::server_config(Identity::from_pem_files(certificate, key)?, None)?;
+        let config = tls::server_config(Identity::from_pem_files(certificate, key)?, ClientAuth::None)?;
         let listener = TcpListener::bind(tls_address).await?;
         let serving = broker.clone();
         listeners.spawn(async move { serving.serve_tls(listener, Arc::new(config)).await });

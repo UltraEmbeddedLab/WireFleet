@@ -8,12 +8,13 @@ use rcgen::{
 };
 use tokio::net::TcpListener;
 use tokio::time::timeout;
+use wirefleet_mqtt::Error;
 use wirefleet_mqtt::broker::{AllowAll, Broker, Config, ConnectRequest, Handler};
 use wirefleet_mqtt::client::{Client, Event};
 use wirefleet_mqtt::packet::{Connect, ProtocolVersion, Publish, QoS, ReasonCode, Subscription};
 use wirefleet_mqtt::tls::rustls::crypto::{CryptoProvider, ring};
 use wirefleet_mqtt::tls::rustls::version::TLS12;
-use wirefleet_mqtt::tls::{self, ClientConfig, Identity, RootCertStore, ServerConfig};
+use wirefleet_mqtt::tls::{self, ClientAuth, ClientConfig, Identity, RootCertStore, ServerConfig};
 
 struct Authority {
     issuer: CertifiedIssuer<'static, KeyPair>,
@@ -95,7 +96,11 @@ async fn connect_tls(
 #[tokio::test]
 async fn exchanges_messages_over_tls_in_both_versions() {
     let authority = Authority::new("Test CA");
-    let address = start_tls(AllowAll, tls::server_config(authority.server_identity(), None).unwrap()).await;
+    let address = start_tls(
+        AllowAll,
+        tls::server_config(authority.server_identity(), ClientAuth::None).unwrap(),
+    )
+    .await;
     let client_config = Arc::new(tls::client_config(authority.roots(), None).unwrap());
 
     for protocol in [ProtocolVersion::V311, ProtocolVersion::V5] {
@@ -129,7 +134,11 @@ async fn exchanges_messages_over_tls_in_both_versions() {
 async fn refuses_servers_from_an_untrusted_authority() {
     let authority = Authority::new("Test CA");
     let impostor = Authority::new("Impostor CA");
-    let address = start_tls(AllowAll, tls::server_config(impostor.server_identity(), None).unwrap()).await;
+    let address = start_tls(
+        AllowAll,
+        tls::server_config(impostor.server_identity(), ClientAuth::None).unwrap(),
+    )
+    .await;
 
     let connected = connect_tls(
         address,
@@ -145,7 +154,11 @@ async fn refuses_servers_from_an_untrusted_authority() {
 #[tokio::test]
 async fn refuses_servers_whose_certificate_names_another_host() {
     let authority = Authority::new("Test CA");
-    let address = start_tls(AllowAll, tls::server_config(authority.server_identity(), None).unwrap()).await;
+    let address = start_tls(
+        AllowAll,
+        tls::server_config(authority.server_identity(), ClientAuth::None).unwrap(),
+    )
+    .await;
 
     let connected = connect_tls(
         address,
@@ -161,7 +174,11 @@ async fn refuses_servers_whose_certificate_names_another_host() {
 #[tokio::test]
 async fn accepts_tls_12_clients_limited_to_the_cipher_suite_of_microcontrollers() {
     let authority = Authority::new("Test CA");
-    let address = start_tls(AllowAll, tls::server_config(authority.server_identity(), None).unwrap()).await;
+    let address = start_tls(
+        AllowAll,
+        tls::server_config(authority.server_identity(), ClientAuth::None).unwrap(),
+    )
+    .await;
     #[expect(deprecated, reason = "the test pins ring's cipher suite list")]
     let ring = ring::default_provider();
     let provider = CryptoProvider {
@@ -186,7 +203,7 @@ async fn mutual_tls_requires_a_certificate_from_the_trusted_authority() {
     let servers = Authority::new("Server CA");
     let devices = Authority::new("Device CA");
     let strangers = Authority::new("Stranger CA");
-    let server = tls::server_config(servers.server_identity(), Some(devices.roots())).unwrap();
+    let server = tls::server_config(servers.server_identity(), ClientAuth::Required(devices.roots())).unwrap();
     let address = start_tls(CertificateHolders, server).await;
 
     let without_certificate = tls::client_config(servers.roots(), None).unwrap();
@@ -195,6 +212,34 @@ async fn mutual_tls_requires_a_certificate_from_the_trusted_authority() {
             .await
             .is_err()
     );
+
+    let stranger = tls::client_config(servers.roots(), Some(strangers.client_identity("device-1"))).unwrap();
+    assert!(
+        connect_tls(address, "localhost", stranger, ProtocolVersion::V5)
+            .await
+            .is_err()
+    );
+
+    let device = tls::client_config(servers.roots(), Some(devices.client_identity("device-1"))).unwrap();
+    let client = connect_tls(address, "localhost", device, ProtocolVersion::V5)
+        .await
+        .unwrap();
+    assert!(client.is_connected());
+}
+
+#[tokio::test]
+async fn optional_client_certificates_leave_the_decision_to_the_handler() {
+    let servers = Authority::new("Server CA");
+    let devices = Authority::new("Device CA");
+    let strangers = Authority::new("Stranger CA");
+    let server = tls::server_config(servers.server_identity(), ClientAuth::Optional(devices.roots())).unwrap();
+    let address = start_tls(CertificateHolders, server).await;
+
+    let without_certificate = tls::client_config(servers.roots(), None).unwrap();
+    assert!(matches!(
+        connect_tls(address, "localhost", without_certificate, ProtocolVersion::V5).await,
+        Err(Error::ConnectionRefused(ReasonCode::NotAuthorized))
+    ));
 
     let stranger = tls::client_config(servers.roots(), Some(strangers.client_identity("device-1"))).unwrap();
     assert!(

@@ -8,7 +8,7 @@ use laravel::validation::invalid;
 use crate::config::mqtt::Mqtt;
 use crate::live;
 use crate::models::{Device, DevicePolicy, Template, User, Variable, Workspace, WorkspacePolicy};
-use crate::mqtt::{Endpoint, Server};
+use crate::mqtt::{Certificates, Endpoint, Server};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -105,6 +105,7 @@ pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt:
             variables,
             template,
             "canManage" => can_manage,
+            "certificatesEnabled" => laravel::resolve::<Certificates>().await?.authority().is_some(),
             "mqtt" => Endpoint::from(mqtt),
         },
     );

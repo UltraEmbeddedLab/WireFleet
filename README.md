@@ -92,6 +92,37 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 
   -extfile server.ext -out server.pem
 ```
 
+### Device certificates
+
+Instead of a token, a device can prove who it is with its own certificate (mutual TLS), the way
+Arduino Cloud devices do. WireFleet runs the certificate authority for that:
+
+```sh
+cargo run -- mqtt:device-ca     # once: storage/mqtt/device-ca.pem and .key, then set the two lines it prints
+```
+
+```ini
+MQTT_DEVICE_CA_CERT=storage/mqtt/device-ca.pem
+MQTT_DEVICE_CA_KEY=storage/mqtt/device-ca.key
+```
+
+Then issue a certificate on the device's page, or from the command line, such as when provisioning
+a fleet:
+
+```sh
+cargo run -- mqtt:certificate DEVICE_ID --out certs/           # WireFleet generates the key pair
+cargo run -- mqtt:certificate DEVICE_ID --csr device.csr --out certs/   # the key stays on the device
+```
+
+- The device connects over TLS with its certificate and key, its ID as client ID, and no password.
+- Once a device has a certificate, it can't connect over MQTT with its token alone. The token still
+  works for the HTTP API.
+- The broker knows a device by its certificate's SHA-256 fingerprint: replacing or removing the
+  certificate stops the old one at once and closes the device's connection.
+- Certificates last five years. Devices that can't tell the date don't check that; the broker
+  refuses an expired certificate.
+- Keep `device-ca.key` off repositories and backups you share: whoever has it can make devices.
+
 ## Templates
 
 A template holds the variables of a kind of device, such as a greenhouse sensor, so every board of a

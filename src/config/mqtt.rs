@@ -23,4 +23,12 @@ pub struct Mqtt {
     pub server_tls_certificate: Option<PathBuf>,
     #[env("MQTT_SERVER_TLS_KEY")]
     pub server_tls_key: Option<PathBuf>,
+
+    /// The authority that issues device certificates, created with `mqtt:device-ca`. Devices with a
+    /// certificate present it over TLS instead of a token. Relative paths start at the
+    /// application's base path.
+    #[env("MQTT_DEVICE_CA_CERT")]
+    pub device_ca_certificate: Option<PathBuf>,
+    #[env("MQTT_DEVICE_CA_KEY")]
+    pub device_ca_key: Option<PathBuf>,
 }

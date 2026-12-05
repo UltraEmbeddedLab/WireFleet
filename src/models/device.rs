@@ -16,6 +16,10 @@ pub struct Device {
     pub name: String,
     #[serde(skip)]
     pub token_hash: String,
+    /// The SHA-256 fingerprint of the device's certificate. A device with one connects over MQTT
+    /// only with that certificate, not its token.
+    pub certificate_fingerprint: Option<String>,
+    pub certificate_expires_at: Option<Timestamp>,
     pub last_seen_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

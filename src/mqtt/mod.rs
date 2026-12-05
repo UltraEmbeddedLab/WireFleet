@@ -5,6 +5,7 @@
 //! them to `/api/v1/values`, and subscribes to `devices/{id}/commands` for the desired values of its
 //! read & write variables. Commands still pending arrive right after it subscribes.
 
+mod certificates;
 mod gateway;
 mod server;
 
@@ -16,6 +17,7 @@ use wirefleet_mqtt::packet::{Publish, QoS};
 
 use crate::config::mqtt::Mqtt;
 
+pub use certificates::{Authority, Certificates, Issued, fingerprint};
 pub use gateway::Gateway;
 pub use server::{Server, tick};
 

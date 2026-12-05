@@ -23,6 +23,9 @@ export interface Device {
     workspace_id: number;
     template_id: number | null;
     name: string;
+    /** The SHA-256 fingerprint of the device's certificate, which it then connects with over MQTT. */
+    certificate_fingerprint: string | null;
+    certificate_expires_at: string | null;
     last_seen_at: string | null;
     created_at: string;
     updated_at: string;

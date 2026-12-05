@@ -9,9 +9,9 @@ use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 use tracing::{info, warn};
 use wirefleet_mqtt::broker::{Broker, Config};
-use wirefleet_mqtt::tls::{self, Identity, ServerConfig};
+use wirefleet_mqtt::tls::{self, ClientAuth, Identity, ServerConfig};
 
-use super::{Gateway, command};
+use super::{Certificates, Gateway, command};
 use crate::config::mqtt::Mqtt;
 
 /// The MQTT broker devices connect to. It runs in the web server's process, so one WireFleet
@@ -55,7 +55,7 @@ impl Server {
         let config = laravel::config();
         let mqtt = config.section::<Mqtt>();
 
-        let tls = tls_config(mqtt, &config.app.base_path)?;
+        let tls = tls_config(mqtt, &config.app.base_path).await?;
         let plain = TcpListener::bind((mqtt.server_host.as_str(), mqtt.server_port)).await?;
         let address = plain.local_addr()?;
         let secure = match tls {
@@ -122,11 +122,17 @@ fn broker_config() -> Config {
     }
 }
 
-fn tls_config(mqtt: &Mqtt, base_path: &std::path::Path) -> laravel::Result<Option<Arc<ServerConfig>>> {
+/// The TLS listener's configuration. With a device authority, devices may present a certificate
+/// from it; the others still connect with their token.
+async fn tls_config(mqtt: &Mqtt, base_path: &std::path::Path) -> laravel::Result<Option<Arc<ServerConfig>>> {
     match (&mqtt.server_tls_certificate, &mqtt.server_tls_key) {
         (Some(certificate), Some(key)) => {
             let identity = Identity::from_pem_files(base_path.join(certificate), base_path.join(key))?;
-            Ok(Some(Arc::new(tls::server_config(identity, None)?)))
+            let client_auth = match laravel::resolve::<Certificates>().await?.authority() {
+                Some(authority) => ClientAuth::Optional(authority.roots()?),
+                None => ClientAuth::None,
+            };
+            Ok(Some(Arc::new(tls::server_config(identity, client_auth)?)))
         }
         (None, None) => Ok(None),
         _ => Err(laravel::Error::msg(
