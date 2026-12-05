@@ -1,6 +1,8 @@
 [package]
 name = "WireFleet"
 version = "0.1.0"
+license = "MIT"
+description = "An open-source, self-hosted IoT platform"
 edition = "2024"
 rust-version = "1.99"
 publish = false

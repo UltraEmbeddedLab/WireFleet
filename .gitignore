@@ -17,3 +17,34 @@
 /.cargo/config.local.toml
 
 .idea/
+
+# Environment variants (only .env.example is committed)
+.env.*
+!.env.example
+
+# Secrets, keys and certificates — never commit these
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.jks
+/certs/
+/secrets/
+/storage/*.key
+
+# MQTT broker credentials and ACL files generated locally
+mosquitto.passwd
+*.passwd
+*.acl
+
+# Firmware secrets (Arduino / PlatformIO / ESP-IDF)
+arduino_secrets.h
+secrets.h
+.pio/
+
+# Editors and OS
+.vscode/
+.DS_Store
+Thumbs.db
