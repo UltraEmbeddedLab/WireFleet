@@ -4830,6 +4830,9 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
