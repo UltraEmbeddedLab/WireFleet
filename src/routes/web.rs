@@ -30,6 +30,7 @@ pub fn routes(route: &mut Router) {
         resource!(workspaces::devices).shallow();
         resource!(devices::variables).shallow();
         resource!(workspaces::dashboards).shallow();
+        resource!(workspaces::live).single();
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();
     });

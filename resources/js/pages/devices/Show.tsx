@@ -23,6 +23,7 @@ import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
+import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
 import type { Device, MqttEndpoint, Permission, ValueType, Variable, Workspace } from '@/types';
 
@@ -48,6 +49,8 @@ const permissions: Record<Permission, { label: string; icon: LucideIcon }> = {
 };
 
 export default function Show({ device, workspace, variables, canManage, token, mqtt }: Props) {
+    useLiveUpdates(workspace.id, ['device', 'variables'], device.id);
+
     return (
         <AppLayout
             title={device.name}

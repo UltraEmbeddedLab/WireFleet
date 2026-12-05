@@ -1,4 +1,4 @@
-import { Form, Link, usePoll } from '@inertiajs/react';
+import { Form, Link } from '@inertiajs/react';
 import { LayoutGrid, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 
@@ -7,6 +7,7 @@ import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import WidgetCard from '@/components/widgets/WidgetCard';
+import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
 import type { Dashboard, Reading, ValueType, Variable, Widget, WidgetKind, Workspace } from '@/types';
 
@@ -31,7 +32,7 @@ const kinds: Record<WidgetKind, { label: string; supports: ValueType[]; writable
 export default function Show({ dashboard, workspace, widgets, series, variables, canManage }: Props) {
     const [adding, setAdding] = useState(false);
 
-    usePoll(5000, { only: ['widgets', 'series'] });
+    useLiveUpdates(workspace.id, ['widgets', 'series']);
 
     return (
         <AppLayout

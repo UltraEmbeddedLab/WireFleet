@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::Map;
 
+use crate::live;
 use crate::models::{Device, DevicePolicy, User, Variable};
 use crate::mqtt::Server;
 
@@ -36,6 +37,7 @@ pub async fn update(
     .await?;
 
     mqtt.send(device.id, Map::from_iter([(variable.key.clone(), input.value)]));
+    live::device_changed(&device).await;
 
     Ok(Redirect::back())
 }

@@ -4,6 +4,7 @@ import { ChevronRight, Cpu, Plus } from 'lucide-react';
 import DeviceStatus from '@/components/DeviceStatus';
 import EmptyState from '@/components/EmptyState';
 import LinkButton from '@/components/LinkButton';
+import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
 import type { Device, Workspace } from '@/types';
 
@@ -14,6 +15,8 @@ interface Props {
 }
 
 export default function Index({ workspace, devices, canManage }: Props) {
+    useLiveUpdates(workspace.id, ['devices']);
+
     const addDevice = canManage && (
         <LinkButton href={`/workspaces/${workspace.id}/devices/create`}>
             <Plus className="size-4" />

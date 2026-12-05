@@ -5,6 +5,7 @@ mod console;
 pub mod events;
 pub mod http;
 pub mod listeners;
+pub mod live;
 pub mod models;
 pub mod mqtt;
 pub mod routes;
