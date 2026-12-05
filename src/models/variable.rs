@@ -40,12 +40,23 @@ pub enum ValueType {
 }
 
 impl ValueType {
+    pub fn label(self) -> &'static str {
+        match self {
+            ValueType::Boolean => "boolean",
+            ValueType::Integer => "integer",
+            ValueType::Float => "number",
+            ValueType::String => "string (up to 1024 characters)",
+        }
+    }
+
     pub fn accepts(self, value: &serde_json::Value) -> bool {
         match self {
             ValueType::Boolean => value.is_boolean(),
             ValueType::Integer => value.is_i64() || value.is_u64(),
             ValueType::Float => value.is_number(),
-            ValueType::String => value.as_str().is_some_and(|text| text.len() <= Variable::MAX_STRING_LENGTH),
+            ValueType::String => value
+                .as_str()
+                .is_some_and(|text| text.len() <= Variable::MAX_STRING_LENGTH),
         }
     }
 }

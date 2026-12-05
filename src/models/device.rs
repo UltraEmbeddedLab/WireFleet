@@ -1,4 +1,5 @@
-use laravel::auth::{Access, policy};
+use laravel::auth::{Access, Authenticatable, policy};
+use laravel::hash::PasswordHash;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::str::{self, Uuid};
 use laravel::time::Timestamp;
@@ -23,6 +24,22 @@ pub struct Device {
     pub variables: HasMany<Variable>,
 }
 
+impl Authenticatable for Device {
+    type Id = Uuid;
+
+    fn auth_id(&self) -> Uuid {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}
+
 impl Device {
     // Prefixed so leaked tokens are easy to spot in logs and secret scanners...
     pub fn generate_token() -> String {
@@ -31,6 +48,10 @@ impl Device {
 
     pub fn hash_token(token: &str) -> String {
         hex::encode(Sha256::digest(token))
+    }
+
+    pub async fn find_by_token(token: &str) -> laravel::Result<Option<Device>> {
+        Device::first_where(Device::token_hash.eq(Device::hash_token(token))).await
     }
 }
 

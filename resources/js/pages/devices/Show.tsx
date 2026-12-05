@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
+import ConnectDevice from '@/components/ConnectDevice';
 import DeviceStatus from '@/components/DeviceStatus';
 import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -84,6 +85,8 @@ export default function Show({ device, workspace, variables, canManage, token }:
                 {canManage && <NewVariableForm device={device} />}
             </section>
 
+            <ConnectDevice variables={variables} />
+
             {canManage && !token && (
                 <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-5">
                     <div className="flex flex-col gap-0.5">
@@ -143,8 +146,8 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                 <td className="px-5 py-3">
                                     <Badge icon={permission.icon}>{permission.label}</Badge>
                                 </td>
-                                <td className="px-5 py-3 text-zinc-500">
-                                    {variable.last_value === null ? '—' : JSON.stringify(variable.last_value)}
+                                <td className="px-5 py-3">
+                                    <LastValue variable={variable} />
                                 </td>
                                 {canManage && (
                                     <td className="px-5 py-3 text-right">
@@ -346,6 +349,31 @@ function Detail({ label, value, mono = false }: { label: string; value: string; 
         <div className="flex flex-col gap-1 bg-white px-5 py-4">
             <dt className="text-xs font-medium tracking-wide text-zinc-500 uppercase">{label}</dt>
             <dd className={mono ? 'truncate font-mono text-sm' : 'text-sm'}>{value}</dd>
+        </div>
+    );
+}
+
+function LastValue({ variable }: { variable: Variable }) {
+    if (variable.last_value === null || variable.last_value_at === null) {
+        return <span className="text-zinc-400">—</span>;
+    }
+
+    const value =
+        typeof variable.last_value === 'boolean'
+            ? variable.last_value
+                ? 'On'
+                : 'Off'
+            : typeof variable.last_value === 'string'
+              ? variable.last_value
+              : JSON.stringify(variable.last_value);
+
+    return (
+        <div className="flex flex-col">
+            <span className="font-medium tabular-nums">
+                {value}
+                {variable.unit && <span className="ml-1 text-zinc-500">{variable.unit}</span>}
+            </span>
+            <span className="text-xs text-zinc-400">{new Date(variable.last_value_at).toLocaleString()}</span>
         </div>
     );
 }
