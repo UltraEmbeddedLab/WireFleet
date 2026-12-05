@@ -11,6 +11,7 @@ import {
     LayoutGrid,
     LogOut,
     Menu,
+    Settings,
     X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -158,6 +159,15 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                     >
                                         Schedules
                                     </NavItem>
+                                    {workspace.join?.role !== 'member' && (
+                                        <NavItem
+                                            href={`/workspaces/${workspace.id}/settings`}
+                                            icon={Settings}
+                                            active={url.endsWith('/settings')}
+                                        >
+                                            Settings
+                                        </NavItem>
+                                    )}
                                 </div>
                             )}
                         </div>

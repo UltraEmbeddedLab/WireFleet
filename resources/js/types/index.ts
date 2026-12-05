@@ -15,6 +15,8 @@ export interface Workspace {
     created_at: string;
     updated_at: string;
     devices_count?: number;
+    /** How long the workspace keeps readings, in days; forever when null. */
+    retention_days?: number | null;
     join?: { role: WorkspaceRole };
 }
 

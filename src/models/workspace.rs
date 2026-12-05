@@ -10,6 +10,8 @@ use crate::models::{Dashboard, Device, Firmware, Template, User, Variable};
 pub struct Workspace {
     pub id: u64,
     pub name: String,
+    /// How long the workspace keeps readings, in days; forever without a limit.
+    pub retention_days: Option<i32>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

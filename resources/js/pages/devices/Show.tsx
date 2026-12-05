@@ -1,5 +1,5 @@
 import { Form, Link } from '@inertiajs/react';
-import { Check, Copy, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableIcon, X } from 'lucide-react';
+import { Check, Copy, Download, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableIcon, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
@@ -213,7 +213,7 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                         <th className="px-5 py-3 font-medium">Type</th>
                         <th className="px-5 py-3 font-medium">Access</th>
                         <th className="px-5 py-3 font-medium">Last value</th>
-                        {canManage && <th className="px-5 py-3" />}
+                        <th className="px-5 py-3" />
                     </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
@@ -252,30 +252,40 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                     <LastValue variable={variable} />
                                     <PendingNote variable={variable} />
                                 </td>
-                                {canManage && (
-                                    <td className="px-5 py-3 text-right whitespace-nowrap">
-                                        <button
-                                            type="button"
-                                            onClick={() => setEditing(variable.id)}
-                                            className="rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
-                                            aria-label={`Edit ${variable.key}`}
-                                            title="Edit variable"
-                                        >
-                                            <Pencil className="size-4" />
-                                        </button>
-                                        <Link
-                                            href={`/variables/${variable.id}`}
-                                            method="delete"
-                                            as="button"
-                                            onBefore={() => confirm(`Delete the variable ${variable.key}?`)}
-                                            className="rounded-md p-2 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
-                                            aria-label={`Delete ${variable.key}`}
-                                            title="Delete variable"
-                                        >
-                                            <Trash2 className="size-4" />
-                                        </Link>
-                                    </td>
-                                )}
+                                <td className="px-5 py-3 text-right whitespace-nowrap">
+                                    <a
+                                        href={`/variables/${variable.id}/readings`}
+                                        className="inline-flex rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                        aria-label={`Download the readings of ${variable.key}`}
+                                        title="Download readings (CSV)"
+                                    >
+                                        <Download className="size-4" />
+                                    </a>
+                                    {canManage && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditing(variable.id)}
+                                                className="rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                                aria-label={`Edit ${variable.key}`}
+                                                title="Edit variable"
+                                            >
+                                                <Pencil className="size-4" />
+                                            </button>
+                                            <Link
+                                                href={`/variables/${variable.id}`}
+                                                method="delete"
+                                                as="button"
+                                                onBefore={() => confirm(`Delete the variable ${variable.key}?`)}
+                                                className="rounded-md p-2 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                                                aria-label={`Delete ${variable.key}`}
+                                                title="Delete variable"
+                                            >
+                                                <Trash2 className="size-4" />
+                                            </Link>
+                                        </>
+                                    )}
+                                </td>
                             </tr>
                         );
                     })}

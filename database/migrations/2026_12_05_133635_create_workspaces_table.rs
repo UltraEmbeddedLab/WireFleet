@@ -5,6 +5,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .create("workspaces", |table| {
             table.id();
             table.string("name");
+            table.integer("retention_days").nullable();
             table.timestamps();
         })
         .await?;

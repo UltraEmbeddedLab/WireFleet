@@ -203,6 +203,20 @@ dashboard: the device gets the command right away when it's connected, or when i
 - After the server was down, a missed command still goes out when it's less than an hour late.
 - A paused schedule sends nothing; resumed, it waits for its next time.
 
+## Readings
+
+Every value a device sends is kept as a reading, which dashboards chart. A device reporting every
+10 seconds adds over 8,000 readings a day for each of its variables, so a workspace's owners and
+admins can limit how long it keeps them on its Settings page: 7, 30 or 90 days, one or two years,
+or forever, the default.
+
+- The web server deletes readings past the limit every hour. Deleted readings can't be recovered.
+- Anyone in the workspace can download a variable's readings as CSV from its device's page, oldest
+  first, before they're deleted. The file is streamed, so even years of readings don't fill the
+  server's memory.
+- Text values that start like a spreadsheet formula (`=`, `+`, `-`, `@`) are exported with a
+  leading `'`, so opening the file in a spreadsheet doesn't run what a device sent.
+
 ## Development
 
 ```sh

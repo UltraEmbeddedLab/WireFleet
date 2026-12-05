@@ -9,6 +9,7 @@ pub mod listeners;
 pub mod live;
 pub mod models;
 pub mod mqtt;
+pub mod retention;
 pub mod routes;
 pub mod schedules;
 #[path = "../database/seeders/mod.rs"]
