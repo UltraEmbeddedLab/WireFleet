@@ -4,7 +4,7 @@ use laravel::{Application, inertia, model};
 
 use crate::http::middleware::{HandleInertiaRequests, example_middleware};
 use crate::models::User;
-use crate::{mqtt, routes, triggers};
+use crate::{mqtt, routes, schedules, triggers};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -38,6 +38,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.minutes(), triggers::tick)
                 .name("triggers")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minutes(), schedules::tick)
+                .name("schedules")
                 .when(|host| host.is_server());
         })
 }

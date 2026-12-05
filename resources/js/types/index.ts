@@ -110,3 +110,18 @@ export interface Trigger {
     created_at: string;
     updated_at: string;
 }
+
+export interface Schedule {
+    id: number;
+    variable_id: number;
+    value: unknown;
+    /** The time of day in `timezone`, such as `08:00:00`. */
+    at: string;
+    /** The days it runs on, one bit per day from Monday (1) to Sunday (64). */
+    days: number;
+    timezone: string;
+    enabled: boolean;
+    last_run_at: string | null;
+    created_at: string;
+    updated_at: string;
+}

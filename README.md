@@ -131,6 +131,17 @@ def is_from_wirefleet(secret: str, headers, body: bytes) -> bool:
     return fresh and hmac.compare_digest(expected, headers["X-WireFleet-Signature"])
 ```
 
+## Schedules
+
+A schedule sets a read & write variable at a time of day, on the days of the week you choose, such
+as switching a relay on at 08:00 on weekdays. It works like switching the variable from a
+dashboard: the device gets the command right away when it's connected, or when it connects next.
+
+- Times follow the timezone of the browser that created the schedule, daylight saving included.
+- The web server checks schedules every minute, so a command goes out within a minute of its time.
+- After the server was down, a missed command still goes out when it's less than an hour late.
+- A paused schedule sends nothing; resumed, it waits for its next time.
+
 ## Development
 
 ```sh

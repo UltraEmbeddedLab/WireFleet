@@ -1,6 +1,7 @@
 mod dashboard;
 mod device;
 mod reading;
+mod schedule;
 mod trigger;
 mod user;
 mod variable;
@@ -10,6 +11,7 @@ mod workspace;
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};
 pub use device::{Device, DeviceFactory, DevicePolicy};
 pub use reading::Reading;
+pub use schedule::{Schedule, ScheduleFactory};
 pub use trigger::{Condition, Trigger, TriggerFactory};
 pub use user::{User, UserFactory};
 pub use variable::{Permission, ValueType, Variable, VariableFactory};

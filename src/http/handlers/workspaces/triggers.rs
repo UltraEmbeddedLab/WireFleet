@@ -8,7 +8,7 @@ use laravel::str::Uuid;
 use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::Value;
 
-use crate::models::{Condition, Device, Trigger, User, Variable, Workspace, WorkspacePolicy};
+use crate::models::{Condition, Device, Trigger, User, Workspace, WorkspacePolicy};
 
 /// A new trigger, or the changes to one. On a change, a blank webhook URL keeps the current
 /// webhook, and `remove_webhook` drops it.
@@ -169,12 +169,7 @@ async fn watched(workspace: &Workspace, input: &TriggerInput) -> laravel::Result
         });
     }
 
-    let variable = Variable::find(input.variable_id.unwrap_or_default()).await?;
-    let device = match &variable {
-        Some(variable) => Device::find(variable.device_id).await?,
-        None => None,
-    };
-    let (Some(variable), Some(device)) = (variable, device.filter(|device| device.workspace_id == workspace.id)) else {
+    let Some((variable, device)) = workspace.variable(input.variable_id.unwrap_or_default()).await? else {
         errors.add("variable_id", "The selected variable is invalid.");
         return Err(errors.into());
     };

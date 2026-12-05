@@ -31,6 +31,18 @@ impl Workspace {
             .get()
             .await
     }
+
+    /// A variable of one of the workspace's devices, with its device.
+    pub async fn variable(&self, variable_id: u64) -> laravel::Result<Option<(Variable, Device)>> {
+        let Some(variable) = Variable::find(variable_id).await? else {
+            return Ok(None);
+        };
+        let device = Device::find(variable.device_id)
+            .await?
+            .filter(|device| device.workspace_id == self.id);
+
+        Ok(device.map(|device| (variable, device)))
+    }
 }
 
 #[join_row(table = "user_workspace")]
