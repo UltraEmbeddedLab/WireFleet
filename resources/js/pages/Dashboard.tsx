@@ -1,34 +1,78 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
+import { Boxes, ChevronRight, Cpu, ShieldCheck } from 'lucide-react';
 
 import AppLayout from '@/layouts/AppLayout';
-import type { Workspace } from '@/types';
+import type { SharedProps, Workspace, WorkspaceRole } from '@/types';
 
 interface Props {
     workspaces: Workspace[];
 }
 
+const roles: Record<WorkspaceRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' };
+
 export default function Dashboard({ workspaces }: Props) {
+    const { auth } = usePage<SharedProps>().props;
+    const devices = workspaces.reduce((total, workspace) => total + (workspace.devices_count ?? 0), 0);
+
     return (
-        <AppLayout>
-            <div className="flex flex-col gap-1">
-                <h1 className="text-2xl font-semibold tracking-tight">Workspaces</h1>
-                <p className="text-sm text-zinc-500">Each workspace groups devices, dashboards and members.</p>
+        <AppLayout
+            title={`Welcome back, ${auth.user?.name.split(' ')[0]}`}
+            description="Here's an overview of your workspaces and devices."
+        >
+            <div className="grid gap-4 sm:grid-cols-2">
+                <Stat icon={Boxes} label="Workspaces" value={workspaces.length} />
+                <Stat icon={Cpu} label="Devices" value={devices} />
             </div>
-            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {workspaces.map((workspace) => (
-                    <li key={workspace.id}>
-                        <Link
-                            href={`/workspaces/${workspace.id}/devices`}
-                            className="flex items-center gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-xs transition hover:border-emerald-300 hover:shadow-md"
-                        >
-                            <span className="flex size-10 items-center justify-center rounded-lg bg-emerald-50 text-base font-semibold text-emerald-700 ring-1 ring-emerald-100">
-                                {workspace.name.charAt(0).toUpperCase()}
-                            </span>
-                            <span className="font-medium">{workspace.name}</span>
-                        </Link>
-                    </li>
-                ))}
-            </ul>
+
+            <section className="flex flex-col gap-4">
+                <h2 className="text-sm font-semibold tracking-wide text-zinc-500 uppercase">Your workspaces</h2>
+                <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {workspaces.map((workspace) => (
+                        <li key={workspace.id}>
+                            <Link
+                                href={`/workspaces/${workspace.id}/devices`}
+                                className="group flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-xs transition hover:border-emerald-300 hover:shadow-md"
+                            >
+                                <div className="flex items-start justify-between gap-3">
+                                    <span className="flex size-10 items-center justify-center rounded-lg bg-emerald-50 text-base font-semibold text-emerald-700 ring-1 ring-emerald-100">
+                                        {workspace.name.charAt(0).toUpperCase()}
+                                    </span>
+                                    {workspace.join && (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">
+                                            <ShieldCheck className="size-3" />
+                                            {roles[workspace.join.role]}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="flex items-end justify-between gap-3">
+                                    <div className="flex min-w-0 flex-col gap-0.5">
+                                        <span className="truncate font-medium">{workspace.name}</span>
+                                        <span className="text-sm text-zinc-500">
+                                            {workspace.devices_count ?? 0}{' '}
+                                            {workspace.devices_count === 1 ? 'device' : 'devices'}
+                                        </span>
+                                    </div>
+                                    <ChevronRight className="size-4 text-zinc-400 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
+                                </div>
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            </section>
         </AppLayout>
+    );
+}
+
+function Stat({ icon: Icon, label, value }: { icon: typeof Boxes; label: string; value: number }) {
+    return (
+        <div className="flex items-center gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-xs">
+            <span className="flex size-11 items-center justify-center rounded-lg bg-zinc-900 text-white">
+                <Icon className="size-5" />
+            </span>
+            <div className="flex flex-col">
+                <span className="text-sm text-zinc-500">{label}</span>
+                <span className="text-2xl font-semibold tracking-tight">{value}</span>
+            </div>
+        </div>
     );
 }

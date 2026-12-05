@@ -158,6 +158,9 @@ async fn the_dashboard_lists_only_the_users_workspaces(app: Application) -> lara
         .component("Dashboard")
         .has_count("workspaces", 1)
         .equals("workspaces.0.name", mine.name.as_str())
+        .equals("workspaces.0.join.role", "owner")
+        .equals("workspaces.0.devices_count", 0)
+        .has_count("auth.workspaces", 1)
         .missing("auth.user.password");
 
     Ok(())

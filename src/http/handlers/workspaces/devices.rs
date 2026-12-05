@@ -3,7 +3,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
-use crate::models::{Device, DevicePolicy, User, Workspace, WorkspacePolicy};
+use crate::models::{Device, DevicePolicy, User, Variable, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage_devices, route("workspace")))]
@@ -41,7 +41,7 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewDevice>) -> lara
     // Rendered directly instead of flashed so the plaintext token never touches the session store...
     Ok(inertia::render(
         "devices/Show",
-        props! { device, workspace, "canManage" => true, token },
+        props! { device, workspace, "variables" => Vec::<Variable>::new(), "canManage" => true, token },
     ))
 }
 
@@ -49,11 +49,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, device: Device) -> l
     user.authorize(DevicePolicy::view, &device).await?;
 
     let workspace = Workspace::find_or_fail(device.workspace_id).await?;
-    let can_manage = user.can(DevicePolicy::delete, &device).await?;
+    let variables = device.variables().order_by(Variable::key.asc()).get().await?;
+    let can_manage = user.can(DevicePolicy::update, &device).await?;
 
     Ok(inertia::render(
         "devices/Show",
-        props! { device, workspace, "canManage" => can_manage },
+        props! { device, workspace, variables, "canManage" => can_manage },
     ))
 }
 

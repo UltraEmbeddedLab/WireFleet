@@ -1,0 +1,75 @@
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::str::Uuid;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::models::{Device, Reading};
+
+#[model]
+pub struct Variable {
+    pub id: u64,
+    pub device_id: Uuid,
+    pub name: String,
+    pub key: String,
+    pub value_type: ValueType,
+    pub permission: Permission,
+    pub unit: Option<String>,
+    pub last_value: Option<serde_json::Value>,
+    pub last_value_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub device: BelongsTo<Device>,
+    #[has_many]
+    pub readings: HasMany<Reading>,
+}
+
+impl Variable {
+    pub const MAX_STRING_LENGTH: usize = 1024;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueType {
+    Boolean,
+    Integer,
+    Float,
+    String,
+}
+
+impl ValueType {
+    pub fn accepts(self, value: &serde_json::Value) -> bool {
+        match self {
+            ValueType::Boolean => value.is_boolean(),
+            ValueType::Integer => value.is_i64() || value.is_u64(),
+            ValueType::Float => value.is_number(),
+            ValueType::String => value.as_str().is_some_and(|text| text.len() <= Variable::MAX_STRING_LENGTH),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    ReadOnly,
+    ReadWrite,
+}
+
+#[factory(Variable)]
+pub struct VariableFactory;
+
+impl VariableFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Variable> {
+        let key = format!("{}_{}", fake.word(), fake.unique().number(1..=999_999));
+
+        create!(Variable {
+            device: Device::factory(),
+            name: fake.word(),
+            key,
+            value_type: ValueType::Float,
+            permission: Permission::ReadOnly,
+        })
+    }
+}

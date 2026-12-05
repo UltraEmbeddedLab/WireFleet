@@ -1,60 +1,266 @@
-import { Link } from '@inertiajs/react';
-import { useState } from 'react';
+import { Form, Link } from '@inertiajs/react';
+import {
+    ArrowLeftRight,
+    Check,
+    Copy,
+    Eye,
+    Gauge,
+    Hash,
+    KeyRound,
+    Plus,
+    ToggleRight,
+    Trash2,
+    Type,
+    Variable as VariableIcon,
+    type LucideIcon,
+} from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 
 import DeviceStatus from '@/components/DeviceStatus';
+import EmptyState from '@/components/EmptyState';
+import PrimaryButton from '@/components/PrimaryButton';
+import SelectField from '@/components/SelectField';
+import TextField from '@/components/TextField';
 import AppLayout from '@/layouts/AppLayout';
-import type { Device, Workspace } from '@/types';
+import type { Device, Permission, ValueType, Variable, Workspace } from '@/types';
 
 interface Props {
     device: Device;
     workspace: Workspace;
+    variables: Variable[];
     canManage: boolean;
     token?: string;
 }
 
-export default function Show({ device, workspace, canManage, token }: Props) {
-    return (
-        <AppLayout>
-            <div className="flex items-end justify-between gap-4">
-                <div className="flex flex-col gap-1">
-                    <Link
-                        href={`/workspaces/${workspace.id}/devices`}
-                        className="text-sm text-zinc-500 hover:text-zinc-900"
-                    >
-                        {workspace.name} / Devices
-                    </Link>
-                    <h1 className="text-2xl font-semibold tracking-tight">{device.name}</h1>
-                </div>
-                <DeviceStatus lastSeenAt={device.last_seen_at} />
-            </div>
+const valueTypes: Record<ValueType, { label: string; icon: LucideIcon }> = {
+    boolean: { label: 'Boolean', icon: ToggleRight },
+    integer: { label: 'Integer', icon: Hash },
+    float: { label: 'Float', icon: Gauge },
+    string: { label: 'String', icon: Type },
+};
 
+const permissions: Record<Permission, { label: string; icon: LucideIcon }> = {
+    read_only: { label: 'Read only', icon: Eye },
+    read_write: { label: 'Read & write', icon: ArrowLeftRight },
+};
+
+export default function Show({ device, workspace, variables, canManage, token }: Props) {
+    return (
+        <AppLayout
+            title={device.name}
+            breadcrumbs={[{ label: workspace.name }, { label: 'Devices', href: `/workspaces/${workspace.id}/devices` }]}
+            actions={<DeviceStatus lastSeenAt={device.last_seen_at} />}
+            workspaceId={workspace.id}
+        >
             {token && <Credentials device={device} token={token} />}
 
-            <dl className="grid gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 shadow-xs sm:grid-cols-2">
+            <dl className="grid gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 shadow-xs sm:grid-cols-3">
                 <Detail label="Device ID" value={device.id} mono />
                 <Detail
                     label="Last seen"
                     value={device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : 'Never'}
                 />
                 <Detail label="Created" value={new Date(device.created_at).toLocaleString()} />
-                <Detail label="Workspace" value={workspace.name} />
             </dl>
 
+            <section className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1">
+                    <h2 className="text-lg font-semibold tracking-tight">Variables</h2>
+                    <p className="text-sm text-zinc-500">
+                        The values this device reports or receives. The key is what your firmware uses.
+                    </p>
+                </div>
+
+                {variables.length === 0 ? (
+                    <EmptyState
+                        icon={VariableIcon}
+                        title="No variables yet"
+                        description="Add a variable for each reading or setting, like a temperature or a relay switch."
+                    />
+                ) : (
+                    <VariableTable variables={variables} canManage={canManage} />
+                )}
+
+                {canManage && <NewVariableForm device={device} />}
+            </section>
+
             {canManage && !token && (
-                <div className="flex justify-end">
+                <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-5">
+                    <div className="flex flex-col gap-0.5">
+                        <h2 className="font-semibold">Delete device</h2>
+                        <p className="text-sm text-zinc-500">
+                            Its variables are removed and its credentials stop working immediately.
+                        </p>
+                    </div>
                     <Link
                         href={`/devices/${device.id}`}
                         method="delete"
                         as="button"
-                        onBefore={() => confirm(`Delete ${device.name}? Its credentials stop working immediately.`)}
-                        className="rounded-lg px-3 py-2 text-sm font-medium text-red-600 transition hover:bg-red-50"
+                        onBefore={() => confirm(`Delete ${device.name}? This cannot be undone.`)}
+                        className="inline-flex h-10 items-center gap-2 rounded-lg border border-red-200 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-50"
                     >
+                        <Trash2 className="size-4" />
                         Delete device
                     </Link>
-                </div>
+                </section>
             )}
         </AppLayout>
     );
+}
+
+function VariableTable({ variables, canManage }: { variables: Variable[]; canManage: boolean }) {
+    return (
+        <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-xs">
+            <table className="w-full text-left text-sm">
+                <thead className="border-b border-zinc-200 bg-zinc-50 text-xs tracking-wide text-zinc-500 uppercase">
+                    <tr>
+                        <th className="px-5 py-3 font-medium">Name</th>
+                        <th className="px-5 py-3 font-medium">Type</th>
+                        <th className="px-5 py-3 font-medium">Access</th>
+                        <th className="px-5 py-3 font-medium">Last value</th>
+                        {canManage && <th className="px-5 py-3" />}
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                    {variables.map((variable) => {
+                        const type = valueTypes[variable.value_type];
+                        const permission = permissions[variable.permission];
+
+                        return (
+                            <tr key={variable.id} className="align-middle">
+                                <td className="px-5 py-3">
+                                    <div className="flex flex-col">
+                                        <span className="font-medium">{variable.name}</span>
+                                        <code className="font-mono text-xs text-zinc-500">{variable.key}</code>
+                                    </div>
+                                </td>
+                                <td className="px-5 py-3">
+                                    <Badge icon={type.icon}>
+                                        {type.label}
+                                        {variable.unit && ` · ${variable.unit}`}
+                                    </Badge>
+                                </td>
+                                <td className="px-5 py-3">
+                                    <Badge icon={permission.icon}>{permission.label}</Badge>
+                                </td>
+                                <td className="px-5 py-3 text-zinc-500">
+                                    {variable.last_value === null ? '—' : JSON.stringify(variable.last_value)}
+                                </td>
+                                {canManage && (
+                                    <td className="px-5 py-3 text-right">
+                                        <Link
+                                            href={`/variables/${variable.id}`}
+                                            method="delete"
+                                            as="button"
+                                            onBefore={() => confirm(`Delete the variable ${variable.key}?`)}
+                                            className="rounded-md p-2 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                                            aria-label={`Delete ${variable.key}`}
+                                            title="Delete variable"
+                                        >
+                                            <Trash2 className="size-4" />
+                                        </Link>
+                                    </td>
+                                )}
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+function NewVariableForm({ device }: { device: Device }) {
+    const [name, setName] = useState('');
+    const [key, setKey] = useState('');
+    const [keyEdited, setKeyEdited] = useState(false);
+
+    const reset = () => {
+        setName('');
+        setKey('');
+        setKeyEdited(false);
+    };
+
+    return (
+        <Form
+            action={`/devices/${device.id}/variables`}
+            method="post"
+            autoComplete="off"
+            resetOnSuccess
+            onSuccess={reset}
+            className="flex flex-col gap-5 rounded-xl border border-zinc-200 bg-white p-6 shadow-xs"
+        >
+            {({ errors, processing }) => (
+                <>
+                    <h3 className="flex items-center gap-2 font-semibold">
+                        <Plus className="size-4 text-emerald-600" />
+                        Add a variable
+                    </h3>
+                    <div className="grid gap-5 sm:grid-cols-2">
+                        <TextField
+                            label="Name"
+                            name="name"
+                            placeholder="Temperature"
+                            value={name}
+                            onChange={(event) => {
+                                setName(event.target.value);
+                                if (!keyEdited) setKey(toKey(event.target.value));
+                            }}
+                            required
+                            error={errors.name}
+                        />
+                        <TextField
+                            label="Key"
+                            name="key"
+                            placeholder="temperature"
+                            value={key}
+                            onChange={(event) => {
+                                setKey(event.target.value);
+                                setKeyEdited(true);
+                            }}
+                            className="font-mono"
+                            required
+                            error={errors.key}
+                        />
+                        <SelectField
+                            label="Type"
+                            name="value_type"
+                            defaultValue="float"
+                            options={Object.entries(valueTypes).map(([value, { label }]) => ({ value, label }))}
+                            error={errors.value_type}
+                        />
+                        <SelectField
+                            label="Access"
+                            name="permission"
+                            defaultValue="read_only"
+                            options={Object.entries(permissions).map(([value, { label }]) => ({ value, label }))}
+                            error={errors.permission}
+                        />
+                        <TextField label="Unit (optional)" name="unit" placeholder="°C" error={errors.unit} />
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                        Read only: the device reports the value. Read &amp; write: the dashboard can also send values to
+                        the device.
+                    </p>
+                    <div className="flex justify-end">
+                        <PrimaryButton type="submit" disabled={processing}>
+                            Add variable
+                        </PrimaryButton>
+                    </div>
+                </>
+            )}
+        </Form>
+    );
+}
+
+function toKey(name: string) {
+    return name
+        .normalize('NFKD')
+        .replace(/[̀-ͯ]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^[^a-z]+|_+$/g, '')
+        .slice(0, 64);
 }
 
 function Credentials({ device, token }: { device: Device; token: string }) {
@@ -62,11 +268,14 @@ function Credentials({ device, token }: { device: Device; token: string }) {
 
     return (
         <section className="flex flex-col gap-4 rounded-xl border border-amber-300 bg-amber-50 p-6">
-            <div className="flex flex-col gap-1">
-                <h2 className="font-semibold text-amber-900">Save your device credentials</h2>
-                <p className="text-sm text-amber-800">
-                    The token is shown only once. If you lose it, you will have to create the device again.
-                </p>
+            <div className="flex items-start gap-3">
+                <KeyRound className="mt-0.5 size-5 shrink-0 text-amber-700" />
+                <div className="flex flex-col gap-1">
+                    <h2 className="font-semibold text-amber-900">Save your device credentials</h2>
+                    <p className="text-sm text-amber-800">
+                        The token is shown only once. If you lose it, you will have to create the device again.
+                    </p>
+                </div>
             </div>
             <div className="flex flex-col gap-3">
                 <Secret label="Device ID" value={device.id} />
@@ -113,12 +322,22 @@ function Secret({ label, value }: { label: string; value: string }) {
                 <button
                     type="button"
                     onClick={copy}
-                    className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-900 transition hover:bg-amber-100"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-900 transition hover:bg-amber-100"
                 >
+                    {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
                     {copied ? 'Copied' : 'Copy'}
                 </button>
             </div>
         </div>
+    );
+}
+
+function Badge({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+    return (
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium whitespace-nowrap text-zinc-700">
+            <Icon className="size-3.5 text-zinc-500" />
+            {children}
+        </span>
     );
 }
 
