@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +15,7 @@ use crate::packet::{
     Ack, ConnAck, Connect, DecodeError, Disconnect, Packet, Properties, ProtocolVersion, Publish, QoS, ReasonCode,
     SubAck, Subscribe, UnsubAck, Unsubscribe, Will,
 };
-use crate::topic;
+use crate::topic::{self, TopicAliases};
 use crate::transport::PacketStream;
 
 /// How long the broker spends telling a client why it closes the connection.
@@ -84,7 +83,7 @@ struct Connection<H, S> {
     will: Option<Will>,
     limits: Limits,
     requested_session_expiry: u32,
-    topic_aliases: HashMap<u16, String>,
+    topic_aliases: TopicAliases,
 }
 
 impl<H, S> Connection<H, S>
@@ -184,7 +183,7 @@ where
             will: connect.will,
             limits,
             requested_session_expiry,
-            topic_aliases: HashMap::new(),
+            topic_aliases: TopicAliases::default(),
         };
         Some((connection, connack))
     }
@@ -260,7 +259,10 @@ where
     }
 
     async fn on_publish(&mut self, mut publish: Publish) -> Result<(), Exit> {
-        self.resolve_topic_alias(&mut publish)?;
+        let alias_maximum = self.broker.inner.config.topic_alias_maximum;
+        self.topic_aliases
+            .resolve(&mut publish, alias_maximum)
+            .map_err(Exit::Closed)?;
         let (qos, packet_id) = (publish.qos, publish.packet_id);
 
         if qos == QoS::ExactlyOnce {
@@ -291,26 +293,6 @@ where
         }
     }
 
-    fn resolve_topic_alias(&mut self, publish: &mut Publish) -> Result<(), Exit> {
-        let Some(alias) = publish.properties.topic_alias.take() else {
-            return Ok(());
-        };
-        if alias > self.broker.inner.config.topic_alias_maximum {
-            return Err(Exit::Closed(ReasonCode::TopicAliasInvalid));
-        }
-
-        if publish.topic.is_empty() {
-            publish.topic = self
-                .topic_aliases
-                .get(&alias)
-                .cloned()
-                .ok_or(Exit::Closed(ReasonCode::ProtocolError))?;
-        } else {
-            self.topic_aliases.insert(alias, publish.topic.clone());
-        }
-        Ok(())
-    }
-
     async fn on_pubrec(&mut self, ack: Ack) -> Result<(), Exit> {
         if ack.reason.is_error() {
             self.with_session(|session| session.outbox.complete(ack.packet_id))?;
@@ -318,13 +300,13 @@ where
         }
 
         let found = self.with_session(|session| session.outbox.release(ack.packet_id))?;
-        let pubrel = Ack::with_reason(ack.packet_id, found_or_not(found));
+        let pubrel = Ack::with_reason(ack.packet_id, ReasonCode::found(found));
         self.send(&Packet::PubRel(pubrel)).await
     }
 
     async fn on_pubrel(&mut self, ack: Ack) -> Result<(), Exit> {
         let found = self.with_session(|session| session.awaiting_release.remove(&ack.packet_id))?;
-        let pubcomp = Ack::with_reason(ack.packet_id, found_or_not(found));
+        let pubcomp = Ack::with_reason(ack.packet_id, ReasonCode::found(found));
         self.send(&Packet::PubComp(pubcomp)).await
     }
 
@@ -577,11 +559,4 @@ fn keep_alive(connect: &Connect, max: Option<u16>) -> (Option<Duration>, Option<
     let idle_timeout = (seconds > 0).then(|| Duration::from_secs(seconds.into()) * 3 / 2);
 
     (idle_timeout, overridden)
-}
-
-fn found_or_not(found: bool) -> ReasonCode {
-    match found {
-        true => ReasonCode::Success,
-        false => ReasonCode::PacketIdentifierNotFound,
-    }
 }

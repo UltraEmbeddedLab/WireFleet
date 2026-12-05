@@ -60,9 +60,13 @@ struct Queued {
     queued_at: Instant,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "most entries wait for PUBACK or PUBREC with their message"
+)]
 enum Inflight {
     /// Sent and waiting for PUBACK (QoS 1) or PUBREC (QoS 2).
-    Published(Box<Publish>),
+    Published(Publish),
     /// PUBREL sent and waiting for PUBCOMP.
     Released(u16),
 }
@@ -114,7 +118,7 @@ impl Outbox {
                 continue;
             }
             if let Some(publish) = unacknowledged {
-                self.inflight.push_back(Inflight::Published(Box::new(publish)));
+                self.inflight.push_back(Inflight::Published(publish));
             }
         }
     }
@@ -126,7 +130,7 @@ impl Outbox {
             let packet = match inflight {
                 Inflight::Published(publish) => Packet::Publish(Publish {
                     dup: true,
-                    ..(**publish).clone()
+                    ..publish.clone()
                 }),
                 Inflight::Released(packet_id) => Packet::PubRel(Ack::new(*packet_id)),
             };

@@ -89,6 +89,14 @@ impl ReasonCode {
         }
     }
 
+    /// The reason for answering PUBREL or PUBREC about a packet identifier that is or is not in use.
+    pub(crate) fn found(found: bool) -> Self {
+        match found {
+            true => ReasonCode::Success,
+            false => ReasonCode::PacketIdentifierNotFound,
+        }
+    }
+
     pub(crate) fn from_v311_connack(code: u8) -> Result<Self, DecodeError> {
         Ok(match code {
             0 => ReasonCode::Success,

@@ -1,5 +1,9 @@
 //! Topic names, topic filters and how they match.
 
+use std::collections::HashMap;
+
+use crate::packet::{Publish, ReasonCode};
+
 /// The prefix of MQTT 5.0 shared subscriptions (`$share/{group}/{filter}`).
 pub const SHARED_SUBSCRIPTION_PREFIX: &str = "$share/";
 
@@ -44,6 +48,33 @@ pub fn matches(filter: &str, topic: &str) -> bool {
             (None, None) => return true,
             _ => return false,
         }
+    }
+}
+
+/// The topic aliases one side of a connection announced, which replace topic names in later
+/// PUBLISH packets of the same connection.
+#[derive(Default)]
+pub(crate) struct TopicAliases {
+    topics: HashMap<u16, String>,
+}
+
+impl TopicAliases {
+    /// Restores the topic of a message that uses an alias, or remembers the alias it sets up.
+    /// Fails with the reason to close the connection for.
+    pub(crate) fn resolve(&mut self, publish: &mut Publish, maximum: u16) -> Result<(), ReasonCode> {
+        let Some(alias) = publish.properties.topic_alias.take() else {
+            return Ok(());
+        };
+        if alias > maximum {
+            return Err(ReasonCode::TopicAliasInvalid);
+        }
+
+        if publish.topic.is_empty() {
+            publish.topic = self.topics.get(&alias).cloned().ok_or(ReasonCode::ProtocolError)?;
+        } else {
+            self.topics.insert(alias, publish.topic.clone());
+        }
+        Ok(())
     }
 }
 
@@ -119,6 +150,28 @@ mod tests {
         assert!(!matches("sport/tennis", "sport/Tennis"));
         assert!(!matches("sport/tennis", "sport/tennis/"));
         assert!(!matches("sport", "sport/tennis"));
+    }
+
+    #[test]
+    fn topic_aliases_stand_for_the_topic_they_were_set_up_with() {
+        let mut aliases = TopicAliases::default();
+        let mut first = Publish::new("sensors/temperature", "20");
+        first.properties.topic_alias = Some(2);
+        assert_eq!(aliases.resolve(&mut first, 2), Ok(()));
+        assert_eq!(first.properties.topic_alias, None);
+
+        let mut second = Publish::new("", "21");
+        second.properties.topic_alias = Some(2);
+        aliases.resolve(&mut second, 2).unwrap();
+        assert_eq!(second.topic, "sensors/temperature");
+
+        let mut unknown = Publish::new("", "22");
+        unknown.properties.topic_alias = Some(1);
+        assert_eq!(aliases.resolve(&mut unknown, 2), Err(ReasonCode::ProtocolError));
+
+        let mut too_high = Publish::new("sensors/humidity", "40");
+        too_high.properties.topic_alias = Some(3);
+        assert_eq!(aliases.resolve(&mut too_high, 2), Err(ReasonCode::TopicAliasInvalid));
     }
 
     #[test]
