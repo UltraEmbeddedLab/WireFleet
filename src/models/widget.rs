@@ -1,0 +1,58 @@
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::models::{Dashboard, ValueType, Variable};
+
+#[model]
+pub struct Widget {
+    pub id: u64,
+    pub dashboard_id: u64,
+    pub variable_id: u64,
+    pub kind: WidgetKind,
+    pub title: Option<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub dashboard: BelongsTo<Dashboard>,
+    #[belongs_to]
+    pub variable: BelongsTo<Variable>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetKind {
+    Value,
+    Chart,
+    Meter,
+    Status,
+}
+
+impl WidgetKind {
+    pub fn supports(self, value_type: ValueType) -> bool {
+        let numeric = matches!(value_type, ValueType::Integer | ValueType::Float);
+
+        match self {
+            WidgetKind::Value => true,
+            WidgetKind::Chart | WidgetKind::Meter => numeric,
+            WidgetKind::Status => value_type == ValueType::Boolean,
+        }
+    }
+}
+
+#[factory(Widget)]
+pub struct WidgetFactory;
+
+impl WidgetFactory {
+    fn definition(_fake: &mut Faker) -> impl IntoCreate<Widget> {
+        create!(Widget {
+            dashboard: Dashboard::factory(),
+            variable: Variable::factory(),
+            kind: WidgetKind::Value,
+        })
+    }
+}

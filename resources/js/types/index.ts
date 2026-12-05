@@ -43,6 +43,7 @@ export interface Variable {
     last_value_at: string | null;
     created_at: string;
     updated_at: string;
+    device?: Device;
 }
 
 export interface SharedProps {
@@ -50,4 +51,33 @@ export interface SharedProps {
     name: string;
     status: string | null;
     auth: { user: User | null; workspaces: Workspace[] };
+}
+
+export type WidgetKind = 'value' | 'chart' | 'meter' | 'status';
+
+export interface Dashboard {
+    id: number;
+    workspace_id: number;
+    name: string;
+    created_at: string;
+    updated_at: string;
+    widgets_count?: number;
+}
+
+export interface Widget {
+    id: number;
+    dashboard_id: number;
+    variable_id: number;
+    kind: WidgetKind;
+    title: string | null;
+    min: number | null;
+    max: number | null;
+    variable: Variable;
+}
+
+export interface Reading {
+    id: number;
+    variable_id: number;
+    value: unknown;
+    recorded_at: string;
 }

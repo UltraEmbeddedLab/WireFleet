@@ -1,0 +1,216 @@
+import { Form, Link, usePoll } from '@inertiajs/react';
+import { LayoutGrid, Plus, Trash2, X } from 'lucide-react';
+import { useState } from 'react';
+
+import EmptyState from '@/components/EmptyState';
+import PrimaryButton from '@/components/PrimaryButton';
+import SelectField from '@/components/SelectField';
+import TextField from '@/components/TextField';
+import WidgetCard from '@/components/widgets/WidgetCard';
+import AppLayout from '@/layouts/AppLayout';
+import type { Dashboard, Reading, ValueType, Variable, Widget, WidgetKind, Workspace } from '@/types';
+
+interface Props {
+    dashboard: Dashboard;
+    workspace: Workspace;
+    widgets: Widget[];
+    series: Record<string, Reading[]>;
+    variables: Variable[];
+    canManage: boolean;
+}
+
+const kinds: Record<WidgetKind, { label: string; supports: ValueType[] }> = {
+    value: { label: 'Value', supports: ['boolean', 'integer', 'float', 'string'] },
+    chart: { label: 'Line chart (24h)', supports: ['integer', 'float'] },
+    meter: { label: 'Meter', supports: ['integer', 'float'] },
+    status: { label: 'Status (on/off)', supports: ['boolean'] },
+};
+
+export default function Show({ dashboard, workspace, widgets, series, variables, canManage }: Props) {
+    const [adding, setAdding] = useState(false);
+
+    usePoll(5000, { only: ['widgets', 'series'] });
+
+    return (
+        <AppLayout
+            title={dashboard.name}
+            breadcrumbs={[
+                { label: workspace.name },
+                { label: 'Dashboards', href: `/workspaces/${workspace.id}/dashboards` },
+            ]}
+            actions={
+                canManage &&
+                !adding && (
+                    <button
+                        type="button"
+                        onClick={() => setAdding(true)}
+                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-zinc-800"
+                    >
+                        <Plus className="size-4" />
+                        Add widget
+                    </button>
+                )
+            }
+            workspaceId={workspace.id}
+        >
+            {adding && <NewWidgetForm dashboard={dashboard} variables={variables} onClose={() => setAdding(false)} />}
+
+            {widgets.length === 0 ? (
+                <EmptyState
+                    icon={LayoutGrid}
+                    title="This dashboard is empty"
+                    description={
+                        canManage
+                            ? 'Add a widget to show a variable as a value, a meter, a status light or a chart.'
+                            : 'An owner or admin of this workspace can add widgets.'
+                    }
+                />
+            ) : (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {widgets.map((widget) => (
+                        <WidgetCard
+                            key={widget.id}
+                            widget={widget}
+                            readings={series[widget.id] ?? []}
+                            canManage={canManage}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {canManage && (
+                <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-5">
+                    <div className="flex flex-col gap-0.5">
+                        <h2 className="font-semibold">Delete dashboard</h2>
+                        <p className="text-sm text-zinc-500">Its widgets are removed. Devices and their data stay.</p>
+                    </div>
+                    <Link
+                        href={`/dashboards/${dashboard.id}`}
+                        method="delete"
+                        as="button"
+                        onBefore={() => confirm(`Delete ${dashboard.name}?`)}
+                        className="inline-flex h-10 items-center gap-2 rounded-lg border border-red-200 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+                    >
+                        <Trash2 className="size-4" />
+                        Delete dashboard
+                    </Link>
+                </section>
+            )}
+        </AppLayout>
+    );
+}
+
+interface FormProps {
+    dashboard: Dashboard;
+    variables: Variable[];
+    onClose: () => void;
+}
+
+function NewWidgetForm({ dashboard, variables, onClose }: FormProps) {
+    const [variableId, setVariableId] = useState(variables[0]?.id.toString() ?? '');
+    const variable = variables.find((candidate) => candidate.id.toString() === variableId);
+    const available = (Object.keys(kinds) as WidgetKind[]).filter(
+        (kind) => variable && kinds[kind].supports.includes(variable.value_type),
+    );
+    const [kind, setKind] = useState<WidgetKind>('value');
+    const selectedKind = available.includes(kind) ? kind : (available[0] ?? 'value');
+
+    if (variables.length === 0) {
+        return (
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-5 text-sm text-zinc-600 shadow-xs">
+                Add variables to a device in this workspace first — widgets show variable values.
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                    aria-label="Close"
+                >
+                    <X className="size-4" />
+                </button>
+            </div>
+        );
+    }
+
+    return (
+        <Form
+            action={`/dashboards/${dashboard.id}/widgets`}
+            method="post"
+            autoComplete="off"
+            onSuccess={onClose}
+            className="flex flex-col gap-5 rounded-xl border border-zinc-200 bg-white p-6 shadow-xs"
+        >
+            {({ errors, processing }) => (
+                <>
+                    <div className="flex items-center justify-between">
+                        <h2 className="flex items-center gap-2 font-semibold">
+                            <Plus className="size-4 text-emerald-600" />
+                            Add a widget
+                        </h2>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            aria-label="Close"
+                        >
+                            <X className="size-4" />
+                        </button>
+                    </div>
+                    <div className="grid gap-5 sm:grid-cols-2">
+                        <SelectField
+                            label="Variable"
+                            name="variable_id"
+                            value={variableId}
+                            onChange={(event) => setVariableId(event.target.value)}
+                            options={variables.map((candidate) => ({
+                                value: candidate.id.toString(),
+                                label: `${candidate.device?.name ?? 'Device'} · ${candidate.name}`,
+                            }))}
+                            error={errors.variable_id}
+                        />
+                        <SelectField
+                            label="Widget"
+                            name="kind"
+                            value={selectedKind}
+                            onChange={(event) => setKind(event.target.value as WidgetKind)}
+                            options={available.map((value) => ({ value, label: kinds[value].label }))}
+                            error={errors.kind}
+                        />
+                        <TextField
+                            label="Title (optional)"
+                            name="title"
+                            placeholder={variable?.name}
+                            error={errors.title}
+                        />
+                        {selectedKind === 'meter' && (
+                            <div className="grid grid-cols-2 gap-3">
+                                <TextField
+                                    label="Minimum"
+                                    name="min"
+                                    type="number"
+                                    step="any"
+                                    defaultValue="0"
+                                    required
+                                    error={errors.min}
+                                />
+                                <TextField
+                                    label="Maximum"
+                                    name="max"
+                                    type="number"
+                                    step="any"
+                                    defaultValue="100"
+                                    required
+                                    error={errors.max}
+                                />
+                            </div>
+                        )}
+                    </div>
+                    <div className="flex justify-end">
+                        <PrimaryButton type="submit" disabled={processing}>
+                            Add widget
+                        </PrimaryButton>
+                    </div>
+                </>
+            )}
+        </Form>
+    );
+}

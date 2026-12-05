@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::routing::resource;
 
 use crate::http::handlers::{
-    dashboard, devices, new_password, password_reset_link, registration, session, welcome, workspaces,
+    dashboard, dashboards, devices, new_password, password_reset_link, registration, session, welcome, workspaces,
 };
 
 pub fn routes(route: &mut Router) {
@@ -28,6 +28,8 @@ pub fn routes(route: &mut Router) {
         route.post("/logout", session::destroy);
         resource!(workspaces::devices).shallow();
         resource!(devices::variables).shallow();
+        resource!(workspaces::dashboards).shallow();
+        resource!(dashboards::widgets).shallow();
     });
 
     route

@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use crate::models::{Device, DevicePolicy, User, Variable, Workspace, WorkspacePolicy};
 
 #[laravel::input]
-#[validate(authorize(WorkspacePolicy::manage_devices, route("workspace")))]
+#[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
 pub struct NewDevice {
     #[validate(required, max_length(255))]
     name: String,
@@ -16,7 +16,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
     user.authorize(WorkspacePolicy::view, &workspace).await?;
 
     let devices = workspace.devices().order_by(Device::name.asc()).get().await?;
-    let can_manage = user.can(WorkspacePolicy::manage_devices, &workspace).await?;
+    let can_manage = user.can(WorkspacePolicy::manage, &workspace).await?;
 
     Ok(inertia::render(
         "devices/Index",
@@ -25,7 +25,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
 }
 
 pub async fn create(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
-    user.authorize(WorkspacePolicy::manage_devices, &workspace).await?;
+    user.authorize(WorkspacePolicy::manage, &workspace).await?;
 
     Ok(inertia::render("devices/Create", props! { workspace }))
 }

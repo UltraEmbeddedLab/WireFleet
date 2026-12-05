@@ -1,0 +1,249 @@
+use laravel::model::{create, joined};
+use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
+
+use app::models::{
+    Dashboard, Device, Membership, Reading, User, ValueType, Variable, Widget, WidgetKind, Workspace, WorkspaceRole,
+};
+
+async fn member_of_workspace(role: WorkspaceRole) -> laravel::Result<(User, Workspace)> {
+    let user = User::factory().create().await?;
+    let workspace = Workspace::factory()
+        .has(Workspace::members, (&user, joined!(Membership { role })))
+        .create()
+        .await?;
+
+    Ok((user, workspace))
+}
+
+async fn variable_in(workspace: &Workspace, value_type: ValueType) -> laravel::Result<Variable> {
+    let device = Device::factory().for_(Device::workspace, workspace).create().await?;
+
+    create!(Variable::factory() { device: &device, value_type }).await
+}
+
+#[laravel::test]
+async fn members_list_the_dashboards_of_their_workspace(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
+    Dashboard::factory()
+        .for_(Dashboard::workspace, &workspace)
+        .create()
+        .await?;
+    Dashboard::factory().create().await?;
+
+    app.get(format!("/workspaces/{}/dashboards", workspace.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("dashboards/Index")
+        .has_count("dashboards", 1)
+        .equals("canManage", false);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn outsiders_get_a_not_found_for_foreign_dashboards(app: Application) -> laravel::Result<()> {
+    let outsider = User::factory().create().await?;
+    let dashboard = Dashboard::factory().create().await?;
+
+    app.get(format!("/workspaces/{}/dashboards", dashboard.workspace_id))
+        .acting_as(&outsider)
+        .await
+        .assert_not_found();
+    app.get(format!("/dashboards/{}", dashboard.id))
+        .acting_as(&outsider)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_create_dashboards_and_members_cannot(app: Application) -> laravel::Result<()> {
+    let (admin, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let member = User::factory().create().await?;
+    workspace
+        .members()
+        .attach((
+            &member,
+            joined!(Membership {
+                role: WorkspaceRole::Member
+            }),
+        ))
+        .await?;
+
+    app.post(format!("/workspaces/{}/dashboards", workspace.id))
+        .acting_as(&member)
+        .form([("name", "Greenhouse")])
+        .await
+        .assert_forbidden();
+
+    app.post(format!("/workspaces/{}/dashboards", workspace.id))
+        .acting_as(&admin)
+        .form([("name", "Greenhouse")])
+        .await
+        .assert_redirect();
+
+    let dashboard = Dashboard::query()
+        .filter(Dashboard::workspace_id.eq(workspace.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(dashboard.name, "Greenhouse");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn chart_widgets_get_the_last_day_of_readings(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
+    let variable = variable_in(&workspace, ValueType::Float).await?;
+    let dashboard = Dashboard::factory()
+        .for_(Dashboard::workspace, &workspace)
+        .create()
+        .await?;
+    let chart = create!(Widget::factory() {
+        dashboard: &dashboard,
+        variable: &variable,
+        kind: WidgetKind::Chart,
+    })
+    .await?;
+    let now = laravel::now().timestamp();
+    create!(Reading {
+        variable: &variable,
+        value: json!(20.0),
+        recorded_at: now - 48.hours()
+    })
+    .await?;
+    create!(Reading {
+        variable: &variable,
+        value: json!(21.5),
+        recorded_at: now - 1.hours()
+    })
+    .await?;
+
+    app.get(format!("/dashboards/{}", dashboard.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("dashboards/Show")
+        .has_count("widgets", 1)
+        .equals("widgets.0.variable.key", variable.key.as_str())
+        .has_count(&format!("series.{}", chart.id), 1)
+        .equals(&format!("series.{}.0.value", chart.id), 21.5)
+        .has_count("variables", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_add_widgets_for_variables_of_their_workspace(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let variable = variable_in(&workspace, ValueType::Float).await?;
+    let foreign = Variable::factory().create().await?;
+    let dashboard = Dashboard::factory()
+        .for_(Dashboard::workspace, &workspace)
+        .create()
+        .await?;
+    let url = format!("/dashboards/{}/widgets", dashboard.id);
+    let variable_id = variable.id.to_string();
+    let foreign_id = foreign.id.to_string();
+
+    app.post(&url)
+        .acting_as(&user)
+        .form([("variable_id", foreign_id.as_str()), ("kind", "value")])
+        .await
+        .assert_invalid(&["variable_id"]);
+    app.post(&url)
+        .acting_as(&user)
+        .form([("variable_id", variable_id.as_str()), ("kind", "status")])
+        .await
+        .assert_invalid(&["kind"]);
+    app.post(&url)
+        .acting_as(&user)
+        .form([
+            ("variable_id", variable_id.as_str()),
+            ("kind", "meter"),
+            ("min", "10"),
+            ("max", "5"),
+        ])
+        .await
+        .assert_invalid(&["max"]);
+
+    app.post(&url)
+        .acting_as(&user)
+        .form([
+            ("variable_id", variable_id.as_str()),
+            ("kind", "meter"),
+            ("min", "0"),
+            ("max", "50"),
+        ])
+        .await
+        .assert_redirect_to(format!("/dashboards/{}", dashboard.id));
+
+    app.assert_database_count("widgets", 1).await;
+    app.assert_database_has(
+        "widgets",
+        json!({ "dashboard_id": dashboard.id, "variable_id": variable.id, "kind": "meter" }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_cannot_change_widgets(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
+    let variable = variable_in(&workspace, ValueType::Float).await?;
+    let dashboard = Dashboard::factory()
+        .for_(Dashboard::workspace, &workspace)
+        .create()
+        .await?;
+    let widget = create!(Widget::factory() { dashboard: &dashboard, variable: &variable }).await?;
+    let variable_id = variable.id.to_string();
+
+    app.post(format!("/dashboards/{}/widgets", dashboard.id))
+        .acting_as(&user)
+        .form([("variable_id", variable_id.as_str()), ("kind", "value")])
+        .await
+        .assert_forbidden();
+    app.delete(format!("/widgets/{}", widget.id))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+    app.delete(format!("/dashboards/{}", dashboard.id))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+
+    app.assert_model_exists(&widget).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn owners_delete_widgets_and_dashboards(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Owner).await?;
+    let variable = variable_in(&workspace, ValueType::Float).await?;
+    let dashboard = Dashboard::factory()
+        .for_(Dashboard::workspace, &workspace)
+        .create()
+        .await?;
+    let widget = create!(Widget::factory() { dashboard: &dashboard, variable: &variable }).await?;
+
+    app.delete(format!("/widgets/{}", widget.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(format!("/dashboards/{}", dashboard.id));
+    app.assert_model_missing(&widget).await;
+
+    app.delete(format!("/dashboards/{}", dashboard.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(format!("/workspaces/{}/dashboards", workspace.id));
+    app.assert_model_missing(&dashboard).await;
+
+    Ok(())
+}

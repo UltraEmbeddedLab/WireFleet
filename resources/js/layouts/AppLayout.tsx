@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Boxes, ChevronRight, Cpu, LayoutDashboard, LogOut, Menu, X } from 'lucide-react';
+import { Boxes, ChevronRight, Cpu, LayoutDashboard, LayoutGrid, LogOut, Menu, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
@@ -102,9 +102,20 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                 <span className="truncate">{workspace.name}</span>
                             </NavItem>
                             {current && (
-                                <div className="ml-5 border-l border-zinc-200 pl-2">
-                                    <NavItem href={`/workspaces/${workspace.id}/devices`} icon={Cpu} active>
+                                <div className="ml-5 flex flex-col gap-1 border-l border-zinc-200 pl-2">
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/devices`}
+                                        icon={Cpu}
+                                        active={url.includes('/devices')}
+                                    >
                                         Devices
+                                    </NavItem>
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/dashboards`}
+                                        icon={LayoutGrid}
+                                        active={url.includes('/dashboards')}
+                                    >
+                                        Dashboards
                                     </NavItem>
                                 </div>
                             )}

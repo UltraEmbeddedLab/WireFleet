@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Device, User};
+use crate::models::{Dashboard, Device, User};
 
 #[model]
 pub struct Workspace {
@@ -17,6 +17,8 @@ pub struct Workspace {
     pub members: BelongsToMany<User, Membership>,
     #[has_many]
     pub devices: HasMany<Device>,
+    #[has_many]
+    pub dashboards: HasMany<Dashboard>,
 }
 
 #[join_row(table = "user_workspace")]
@@ -35,8 +37,23 @@ pub enum WorkspaceRole {
 }
 
 impl WorkspaceRole {
-    pub fn can_manage_devices(self) -> bool {
+    pub fn can_manage(self) -> bool {
         matches!(self, WorkspaceRole::Owner | WorkspaceRole::Admin)
+    }
+
+    pub fn member_access(role: Option<WorkspaceRole>) -> Access {
+        match role {
+            Some(_) => Access::allow(),
+            None => Access::deny_as_not_found(),
+        }
+    }
+
+    pub fn manager_access(role: Option<WorkspaceRole>) -> Access {
+        match role {
+            Some(role) if role.can_manage() => Access::allow(),
+            Some(_) => Access::deny("Only workspace owners and admins can do this."),
+            None => Access::deny_as_not_found(),
+        }
     }
 }
 
@@ -45,22 +62,11 @@ pub struct WorkspacePolicy;
 #[policy]
 impl WorkspacePolicy {
     pub async fn view(user: &User, workspace: &Workspace) -> laravel::Result<Access> {
-        let role = user.role_in(workspace.id).await?;
-
-        Ok(match role {
-            Some(_) => Access::allow(),
-            None => Access::deny_as_not_found(),
-        })
+        Ok(WorkspaceRole::member_access(user.role_in(workspace.id).await?))
     }
 
-    pub async fn manage_devices(user: &User, workspace: &Workspace) -> laravel::Result<Access> {
-        let role = user.role_in(workspace.id).await?;
-
-        Ok(match role {
-            Some(role) if role.can_manage_devices() => Access::allow(),
-            Some(_) => Access::deny("Only workspace owners and admins can manage devices."),
-            None => Access::deny_as_not_found(),
-        })
+    pub async fn manage(user: &User, workspace: &Workspace) -> laravel::Result<Access> {
+        Ok(WorkspaceRole::manager_access(user.role_in(workspace.id).await?))
     }
 }
 

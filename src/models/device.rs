@@ -5,7 +5,7 @@ use laravel::str::{self, Uuid};
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
-use crate::models::{User, Variable, Workspace};
+use crate::models::{User, Variable, Workspace, WorkspaceRole};
 
 #[model]
 pub struct Device {
@@ -60,32 +60,15 @@ pub struct DevicePolicy;
 #[policy]
 impl DevicePolicy {
     pub async fn view(user: &User, device: &Device) -> laravel::Result<Access> {
-        let role = user.role_in(device.workspace_id).await?;
-
-        Ok(match role {
-            Some(_) => Access::allow(),
-            None => Access::deny_as_not_found(),
-        })
+        Ok(WorkspaceRole::member_access(user.role_in(device.workspace_id).await?))
     }
 
     pub async fn update(user: &User, device: &Device) -> laravel::Result<Access> {
-        Self::manage(user, device).await
+        Ok(WorkspaceRole::manager_access(user.role_in(device.workspace_id).await?))
     }
 
     pub async fn delete(user: &User, device: &Device) -> laravel::Result<Access> {
-        Self::manage(user, device).await
-    }
-}
-
-impl DevicePolicy {
-    async fn manage(user: &User, device: &Device) -> laravel::Result<Access> {
-        let role = user.role_in(device.workspace_id).await?;
-
-        Ok(match role {
-            Some(role) if role.can_manage_devices() => Access::allow(),
-            Some(_) => Access::deny("Only workspace owners and admins can manage devices."),
-            None => Access::deny_as_not_found(),
-        })
+        Ok(WorkspaceRole::manager_access(user.role_in(device.workspace_id).await?))
     }
 }
 
