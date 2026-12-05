@@ -77,6 +77,10 @@ The client tracks QoS 1 and 2 flows per connection and does not reconnect by its
 
 ## TLS
 
+`tls::ClientAuth` decides whether clients present certificates: not at all, optionally (the
+handler finds a verified chain in `ConnectRequest::peer_certificates` and decides about clients
+without one), or always (mutual TLS).
+
 Only TLS 1.3 and TLS 1.2 with forward-secret AEAD cipher suites are offered. The crate uses the
 process-wide rustls crypto provider when the application installed one, such as aws-lc-rs for
 post-quantum key exchange, and `ring` otherwise.
