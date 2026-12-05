@@ -2,11 +2,12 @@ use laravel::auth::Auth;
 use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, joined};
+use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::actions::create_personal_workspace;
 use crate::http::handlers::dashboard;
-use crate::models::{Membership, User, Workspace, WorkspaceRole};
+use crate::models::User;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -33,20 +34,7 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<Registration>) -> larave
         })
         .await?;
 
-        let workspace = create!(Workspace {
-            name: format!("{}'s workspace", user.name),
-        })
-        .await?;
-
-        workspace
-            .members()
-            .attach((
-                &user,
-                joined!(Membership {
-                    role: WorkspaceRole::Owner
-                }),
-            ))
-            .await?;
+        create_personal_workspace(&user).await?;
 
         Ok(user)
     })

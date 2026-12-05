@@ -1,8 +1,8 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
-use crate::http::handlers::{dashboard, registration, session, welcome};
+use crate::http::handlers::{dashboard, new_password, password_reset_link, registration, session, welcome};
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
@@ -12,6 +12,12 @@ pub fn routes(route: &mut Router) {
         route.post("/register", registration::store);
         route.get("/login", session::create);
         route.post("/login", session::store);
+        route.get("/forgot-password", password_reset_link::create);
+        route
+            .post("/forgot-password", password_reset_link::store)
+            .middleware(Throttle::per_minute(6).bucket("password-reset"));
+        route.get("/reset-password/{token}", new_password::create);
+        route.post("/reset-password", new_password::store);
     });
 
     route.middleware(Authenticate).group(|route| {
