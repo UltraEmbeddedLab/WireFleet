@@ -92,6 +92,18 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 
   -extfile server.ext -out server.pem
 ```
 
+## Triggers
+
+A trigger alerts by email, by webhook, or both, when a variable's value is above, below or equal to
+a value you choose, or when a device sends nothing for some minutes. It alerts once when its
+condition starts to hold, and again only after the condition stopped holding in between, so a
+device reporting every few seconds doesn't flood anyone.
+
+- Email goes through the configured mailer (`MAIL_MAILER`); with `log`, alerts appear in the logs.
+- A webhook receives a JSON `POST` with the trigger, device, variable, value, a title and a link to
+  the device. Pages show only the webhook's host, since its URL often holds a secret.
+- Alerts go out from the web server in the background, without a queue worker, and aren't retried.
+
 ## Development
 
 ```sh

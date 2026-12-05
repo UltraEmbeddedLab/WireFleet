@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Boxes, ChevronRight, Cpu, LayoutDashboard, LayoutGrid, LogOut, Menu, X } from 'lucide-react';
+import { BellRing, Boxes, ChevronRight, Cpu, LayoutDashboard, LayoutGrid, LogOut, Menu, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
@@ -116,6 +116,13 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                         active={url.includes('/dashboards')}
                                     >
                                         Dashboards
+                                    </NavItem>
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/triggers`}
+                                        icon={BellRing}
+                                        active={url.includes('/triggers')}
+                                    >
+                                        Triggers
                                     </NavItem>
                                 </div>
                             )}

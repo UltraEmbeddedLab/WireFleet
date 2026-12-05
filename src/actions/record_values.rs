@@ -3,8 +3,8 @@ use laravel::model::{row, update};
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value};
 
-use crate::live;
 use crate::models::{Device, Reading, Variable};
+use crate::{live, triggers};
 
 pub const MAX_VALUES_PER_REQUEST: usize = 100;
 
@@ -40,6 +40,7 @@ pub async fn record_values(mut device: Device, values: Map<String, Value>) -> la
     })
     .await?;
 
+    triggers::check_values(&device, &readings).await;
     live::device_changed(&device).await;
 
     Ok(readings.len())

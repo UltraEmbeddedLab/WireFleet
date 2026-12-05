@@ -6,9 +6,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use laravel::time::ToSpan;
 
-use crate::models::{
-    Dashboard, DashboardPolicy, Device, Reading, User, Variable, Widget, WidgetKind, Workspace, WorkspacePolicy,
-};
+use crate::models::{Dashboard, DashboardPolicy, Reading, User, Widget, WidgetKind, Workspace, WorkspacePolicy};
 
 const CHART_WINDOW_HOURS: i64 = 24;
 const CHART_MAX_POINTS: u64 = 500;
@@ -62,7 +60,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, dashboard: Dashboard
     let series = chart_series(&widgets).await?;
     let can_manage = user.can(DashboardPolicy::update, &dashboard).await?;
     let variables = if can_manage {
-        workspace_variables(&workspace).await?
+        workspace.variables().await?
     } else {
         Vec::new()
     };
@@ -99,13 +97,4 @@ async fn chart_series(widgets: &[Widget]) -> laravel::Result<HashMap<u64, Vec<Re
     }
 
     Ok(series)
-}
-
-async fn workspace_variables(workspace: &Workspace) -> laravel::Result<Vec<Variable>> {
-    Variable::query()
-        .has_where(Variable::device, Device::workspace_id.eq(workspace.id))
-        .with(Variable::device)
-        .order_by(Variable::name.asc())
-        .get()
-        .await
 }

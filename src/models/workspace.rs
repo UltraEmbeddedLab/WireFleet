@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Dashboard, Device, User};
+use crate::models::{Dashboard, Device, User, Variable};
 
 #[model]
 pub struct Workspace {
@@ -19,6 +19,18 @@ pub struct Workspace {
     pub devices: HasMany<Device>,
     #[has_many]
     pub dashboards: HasMany<Dashboard>,
+}
+
+impl Workspace {
+    /// The variables of every device in the workspace, each with its device.
+    pub async fn variables(&self) -> laravel::Result<Vec<Variable>> {
+        Variable::query()
+            .has_where(Variable::device, Device::workspace_id.eq(self.id))
+            .with(Variable::device)
+            .order_by(Variable::name.asc())
+            .get()
+            .await
+    }
 }
 
 #[join_row(table = "user_workspace")]

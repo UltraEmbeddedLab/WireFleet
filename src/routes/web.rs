@@ -31,6 +31,7 @@ pub fn routes(route: &mut Router) {
         resource!(devices::variables).shallow();
         resource!(workspaces::dashboards).shallow();
         resource!(workspaces::live).single();
+        resource!(workspaces::triggers).shallow();
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();
     });

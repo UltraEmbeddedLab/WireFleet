@@ -89,3 +89,21 @@ export interface Reading {
     value: unknown;
     recorded_at: string;
 }
+
+export type Condition = 'above' | 'below' | 'equals' | 'offline';
+
+export interface Trigger {
+    id: number;
+    device_id: string;
+    variable_id: number | null;
+    condition: Condition;
+    threshold: unknown;
+    offline_minutes: number | null;
+    email: string | null;
+    /** Only the host, since a webhook's URL often holds a secret. */
+    webhook_host: string | null;
+    firing: boolean;
+    fired_at: string | null;
+    created_at: string;
+    updated_at: string;
+}

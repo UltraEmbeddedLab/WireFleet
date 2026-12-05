@@ -1,0 +1,87 @@
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::str::Uuid;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::Value;
+
+use crate::models::{Device, ValueType};
+
+/// Alerts by email or webhook when a variable's value meets a condition, or when a device stays
+/// offline.
+#[model]
+pub struct Trigger {
+    pub id: u64,
+    pub device_id: Uuid,
+    pub variable_id: Option<u64>,
+    pub condition: Condition,
+    pub threshold: Option<Value>,
+    pub offline_minutes: Option<i32>,
+    pub email: Option<String>,
+    /// Pages show only where a webhook goes, since its URL often holds a secret.
+    #[serde(rename(serialize = "webhook_host"), serialize_with = "serialize_host")]
+    pub webhook_url: Option<String>,
+    /// Whether the condition holds now. A trigger alerts each time its condition starts to hold,
+    /// never while it keeps holding.
+    pub firing: bool,
+    pub fired_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub device: BelongsTo<Device>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Condition {
+    Above,
+    Below,
+    Equals,
+    Offline,
+}
+
+impl Condition {
+    pub fn supports(self, value_type: ValueType) -> bool {
+        match self {
+            Condition::Above | Condition::Below => value_type.is_numeric(),
+            Condition::Equals => true,
+            Condition::Offline => false,
+        }
+    }
+
+    /// Whether a value a device reported meets the condition.
+    pub fn is_met(self, value: &Value, threshold: &Value) -> bool {
+        let numbers = value.as_f64().zip(threshold.as_f64());
+        match self {
+            Condition::Above => numbers.is_some_and(|(value, threshold)| value > threshold),
+            Condition::Below => numbers.is_some_and(|(value, threshold)| value < threshold),
+            // `21` and `21.0` are equal numbers, though not equal JSON...
+            Condition::Equals => numbers.map_or(value == threshold, |(value, threshold)| value == threshold),
+            Condition::Offline => false,
+        }
+    }
+}
+
+fn serialize_host<S: Serializer>(url: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    let host = url.as_deref().map(|url| {
+        let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        authority.rsplit_once('@').map_or(authority, |(_, host)| host)
+    });
+    host.serialize(serializer)
+}
+
+#[factory(Trigger)]
+pub struct TriggerFactory;
+
+impl TriggerFactory {
+    fn definition(_fake: &mut Faker) -> impl IntoCreate<Trigger> {
+        create!(Trigger {
+            device: Device::factory(),
+            condition: Condition::Offline,
+            offline_minutes: Some(5),
+            firing: false,
+        })
+    }
+}

@@ -1,0 +1,16 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ title }}</h1>
+    <p>{{ details }}</p>
+
+    {{ mail.button("Open the device", url) }}
+{% endblock %}
+
+{% block subcopy %}
+    {% call mail.subcopy() %}
+        You get this email because a WireFleet trigger alerts this address. It alerts again only
+        after its condition stopped holding.
+    {% endcall %}
+{% endblock %}

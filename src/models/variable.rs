@@ -61,6 +61,27 @@ impl ValueType {
         }
     }
 
+    pub fn is_numeric(self) -> bool {
+        matches!(self, ValueType::Integer | ValueType::Float)
+    }
+
+    /// The value of this type that a form field holds, such as `21.5` or `true`.
+    pub fn parse(self, input: &str) -> Option<serde_json::Value> {
+        let value = match self {
+            ValueType::Boolean => input.trim().parse::<bool>().ok()?.into(),
+            ValueType::Integer => input.trim().parse::<i64>().ok()?.into(),
+            ValueType::Float => input
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite())?
+                .into(),
+            ValueType::String => input.into(),
+        };
+
+        self.accepts(&value).then_some(value)
+    }
+
     pub fn accepts(self, value: &serde_json::Value) -> bool {
         match self {
             ValueType::Boolean => value.is_boolean(),
