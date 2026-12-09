@@ -13,7 +13,9 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/register", registration::create);
-        route.post("/register", registration::store);
+        route
+            .post("/register", registration::store)
+            .middleware(Throttle::per_minute(5).bucket("registration"));
         route.get("/login", session::create);
         route.post("/login", session::store);
         route.get("/forgot-password", password_reset_link::create);
@@ -21,7 +23,9 @@ pub fn routes(route: &mut Router) {
             .post("/forgot-password", password_reset_link::store)
             .middleware(Throttle::per_minute(6).bucket("password-reset"));
         route.get("/reset-password/{token}", new_password::create);
-        route.post("/reset-password", new_password::store);
+        route
+            .post("/reset-password", new_password::store)
+            .middleware(Throttle::per_minute(6).bucket("new-password"));
     });
 
     route.middleware(Authenticate).group(|route| {

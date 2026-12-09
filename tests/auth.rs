@@ -116,6 +116,49 @@ async fn login_attempts_are_throttled(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn login_attempts_from_one_address_are_throttled_across_accounts(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "password" }).await?;
+
+    for attempt in 0..20 {
+        let email = format!("guess-{attempt}@example.com");
+        app.post("/login")
+            .form([("email", email.as_str()), ("password", "password")])
+            .await
+            .assert_guest();
+    }
+
+    app.post("/login")
+        .form([("email", user.email.as_str()), ("password", "password")])
+        .await
+        .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn registrations_are_throttled(app: Application) -> laravel::Result<()> {
+    let register = |email: String| {
+        app.post("/register").form([
+            ("name", "Ada".to_owned()),
+            ("email", email),
+            ("password", "correct-horse".to_owned()),
+            ("password_confirmation", "correct-horse".to_owned()),
+        ])
+    };
+
+    for attempt in 0..5 {
+        register(format!("ada-{attempt}@example.com"))
+            .await
+            .assert_redirect_to("/dashboard");
+    }
+    register("ada-5@example.com".to_owned()).await.assert_status(429);
+
+    assert_eq!(User::query().count().await?, 5);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn users_can_log_out(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 

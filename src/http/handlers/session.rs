@@ -25,22 +25,30 @@ pub async fn create() -> Page {
     inertia::render("auth/Login", props! {})
 }
 
-pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
-    let limit = Limit::per_minute(5);
-    let key = format!("login:{}|{}", login.email, login.request().ip());
+/// Failed logins allowed a minute for one account from one address, and for one address across
+/// every account, which stops guessing a common password for many accounts.
+const ACCOUNT_LIMIT: Limit = Limit::per_minute(5);
+const ADDRESS_LIMIT: Limit = Limit::per_minute(20);
 
-    rate_limit::check(&key, limit).await??;
+pub async fn store(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
+    let ip = login.request().ip();
+    let account = format!("login:{}|{ip}", login.email);
+    let address = format!("login:{ip}");
+
+    rate_limit::check(&account, ACCOUNT_LIMIT).await??;
+    rate_limit::check(&address, ADDRESS_LIMIT).await??;
 
     if let Err(error) = auth
         .attempt(&login.email, &login.password)
         .remember(login.remember)
         .await
     {
-        rate_limit::hit(&key, limit).await?;
+        rate_limit::hit(&account, ACCOUNT_LIMIT).await?;
+        rate_limit::hit(&address, ADDRESS_LIMIT).await?;
         return Err(error);
     }
 
-    rate_limit::clear(&key).await?;
+    rate_limit::clear(&account).await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
 }
