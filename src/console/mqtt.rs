@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use laravel::Application;
 use laravel::console::{Console, command};
@@ -30,7 +31,7 @@ async fn device_ca(app: &Application, console: &mut Console) -> laravel::Result<
         fs::create_dir_all(folder)?;
     }
     fs::write(&certificate, certificate_pem)?;
-    fs::write(&key, key_pem)?;
+    write_private(&key, key_pem)?;
 
     console.info(format!(
         "Created `{AUTHORITY_CERTIFICATE}` and its private key `{AUTHORITY_KEY}`."
@@ -83,7 +84,7 @@ async fn certificate(
     console.info(format!("Wrote `{}`.", certificate.display()));
     if let Some(private_key) = &issued.private_key {
         let key = out.join(format!("{}.key", device.id));
-        fs::write(&key, private_key)?;
+        write_private(&key, private_key)?;
         console.info(format!(
             "Wrote `{}`. It's the device's secret: keep it out of repositories.",
             key.display()
@@ -95,4 +96,17 @@ async fn certificate(
     ));
 
     Ok(0)
+}
+
+/// Writes a private key that only its owner may read, on systems with file permissions.
+fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // The mode applies only to new files, so a key written over an older one gets it too...
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(contents.as_ref())
 }

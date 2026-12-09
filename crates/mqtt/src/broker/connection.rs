@@ -198,7 +198,7 @@ where
             properties.receive_maximum = Some(config.receive_maximum);
             properties.maximum_packet_size = u32::try_from(config.max_packet_size).ok();
             properties.topic_alias_maximum = Some(config.topic_alias_maximum);
-            properties.retain_available = Some(true);
+            properties.retain_available = Some(config.retain_available);
             properties.wildcard_subscription_available = Some(true);
             properties.subscription_identifiers_available = Some(true);
             properties.shared_subscription_available = Some(false);
@@ -293,6 +293,9 @@ where
             .resolve(&mut publish, alias_maximum)
             .map_err(Exit::Closed)?;
         let (qos, packet_id) = (publish.qos, publish.packet_id);
+        if publish.retain && !self.broker.inner.config.retain_available {
+            return Err(Exit::Closed(ReasonCode::RetainNotSupported));
+        }
 
         if qos == QoS::ExactlyOnce {
             match self.arrive(packet_id)? {
@@ -571,6 +574,9 @@ async fn authorize<H: Handler>(
         }
     }
 
+    if connect.will.as_ref().is_some_and(|will| will.retain) && !config.retain_available {
+        return Err(ReasonCode::RetainNotSupported);
+    }
     if let Some(will) = &connect.will
         && (will.topic.starts_with('$') || !handler.can_publish(client, &will.topic))
     {

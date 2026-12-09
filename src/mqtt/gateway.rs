@@ -1,4 +1,5 @@
 use laravel::context::Context;
+use laravel::rate_limit::{self, Limit};
 use laravel::str::Uuid;
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value};
@@ -13,6 +14,10 @@ use super::{
 use crate::actions::{pending_commands, record_values};
 use crate::firmware;
 use crate::models::Device;
+
+/// How many value messages a device may publish a minute, like the HTTP API allows. Firmware
+/// requests don't count, so an update downloads at full speed.
+const VALUES_PER_MINUTE: u32 = 120;
 
 /// Lets devices use the broker, and records what they publish.
 pub struct Gateway {
@@ -115,6 +120,21 @@ impl Handler for Gateway {
         }
         let values: Map<String, Value> =
             serde_json::from_slice(&publish.payload).map_err(|_| ReasonCode::PayloadFormatInvalid)?;
+
+        let key = format!("mqtt-values:{device_id}");
+        let allowed = self
+            .context
+            .clone()
+            .scope(rate_limit::attempt(&key, Limit::per_minute(VALUES_PER_MINUTE)))
+            .await;
+        match allowed {
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => return Err(ReasonCode::QuotaExceeded),
+            Err(error) => {
+                error!(device = %client.id, %error, "failed to check a device's publish rate");
+                return Err(ReasonCode::ServerUnavailable);
+            }
+        }
 
         let recorded = self
             .context

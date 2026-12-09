@@ -106,7 +106,8 @@ pub async fn record_status(mut device: Device, status: &[u8]) -> laravel::Result
 
     match status.state {
         Reported::Running => {
-            let version = status.version.unwrap_or_default();
+            // The column holds 64 characters, and the device chose this text...
+            let version: String = status.version.unwrap_or_default().chars().take(64).collect();
             let installing = device.firmware_state == Some(FirmwareState::Installing);
             match target {
                 Some(target) if target.version == version => {

@@ -67,7 +67,7 @@ impl Server {
             None => None,
         };
 
-        let broker = Broker::new(broker_config(), Gateway::new(context));
+        let broker = Broker::new(broker_config(mqtt), Gateway::new(context));
         if self.broker.set(broker.clone()).is_err() {
             return Err(laravel::Error::msg("the MQTT broker is already running"));
         }
@@ -122,10 +122,14 @@ impl Server {
     }
 }
 
-fn broker_config() -> Config {
+fn broker_config(mqtt: &Mqtt) -> Config {
     Config {
         max_packet_size: 256 * 1024,
         max_keep_alive: Some(300),
+        max_connections_per_ip: mqtt.max_connections_per_ip,
+        // Devices publish to their own topics only, so retained messages would only let one device
+        // fill the server's memory...
+        retain_available: false,
         ..Config::default()
     }
 }

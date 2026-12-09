@@ -1401,3 +1401,39 @@ async fn limits_the_keep_alive_of_mqtt_3_1_1_clients() {
     forever.assert_closed().await;
     long.assert_closed().await;
 }
+
+#[tokio::test]
+async fn refuses_retained_messages_when_retain_is_unavailable() {
+    let (_broker, address) = start(Config {
+        retain_available: false,
+        ..Config::default()
+    })
+    .await;
+
+    let (_client, connack) = TestClient::connect(address, Connect::new(V5, "announced")).await;
+    assert_eq!(connack.properties.retain_available, Some(false));
+
+    let mut connect = Connect::new(V5, "will");
+    connect.will = Some(Will {
+        topic: "devices/1/status".into(),
+        payload: Bytes::from_static(b"gone"),
+        qos: QoS::AtMostOnce,
+        retain: true,
+        properties: Properties::default(),
+    });
+    let (_client, connack) = TestClient::connect(address, connect).await;
+    assert_eq!(connack.reason, ReasonCode::RetainNotSupported);
+
+    let mut publisher = TestClient::connected(address, V5, "publisher").await;
+    let retained = Publish {
+        retain: true,
+        packet_id: 1,
+        ..Publish::new("devices/1/status", "online")
+    };
+    publisher.send(Packet::Publish(qos(QoS::AtLeastOnce, retained))).await;
+    publisher.assert_disconnected(ReasonCode::RetainNotSupported).await;
+
+    let mut late = TestClient::connected(address, V5, "late").await;
+    late.subscribe("devices/#", QoS::AtLeastOnce).await;
+    late.assert_silent().await;
+}

@@ -15,6 +15,8 @@ impl RequestGuard for DeviceTokens {
             return Ok(None);
         };
 
-        Device::find_by_token(token).await
+        // A device with a certificate proves who it is with it, so its token alone no longer works...
+        let device = Device::find_by_token(token).await?;
+        Ok(device.filter(|device| device.certificate_fingerprint.is_none()))
     }
 }

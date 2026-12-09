@@ -60,6 +60,10 @@ pub struct Config {
     /// UNSUBSCRIBE may carry.
     pub max_subscriptions: usize,
     pub max_retained_messages: usize,
+    /// Whether clients may publish retained messages or set retained wills. When off, CONNACK tells
+    /// MQTT 5.0 clients so, a CONNECT with a retained will is refused, and a retained PUBLISH closes
+    /// the connection, as MQTT 5.0 asks [MQTT-3.3.1-8].
+    pub retain_available: bool,
     /// Caps how long sessions outlive their connection, including MQTT 3.1.1 persistent sessions.
     pub max_session_expiry: Duration,
     pub topic_alias_maximum: u16,
@@ -79,6 +83,7 @@ impl Default for Config {
             max_queued_messages: 1000,
             max_subscriptions: 100,
             max_retained_messages: 10_000,
+            retain_available: true,
             max_session_expiry: Duration::from_secs(2 * 60 * 60),
             topic_alias_maximum: 16,
         }

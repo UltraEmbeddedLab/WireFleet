@@ -7,10 +7,15 @@ use laravel::config::Section;
 pub struct Mqtt {
     /// Where the broker accepts plain MQTT. Keep it on `127.0.0.1` in production and let devices
     /// use the TLS listener.
-    #[env("MQTT_SERVER_HOST", default = "0.0.0.0")]
+    #[env("MQTT_SERVER_HOST", default = "127.0.0.1")]
     pub server_host: String,
     #[env("MQTT_SERVER_PORT", default = 1883)]
     pub server_port: u16,
+
+    /// How many connections one IP address may have open. Raise it when more devices than this
+    /// share one public address, such as a fleet behind a NAT router.
+    #[env("MQTT_MAX_CONNECTIONS_PER_IP", default = 100)]
+    pub max_connections_per_ip: usize,
 
     /// Where the broker accepts MQTT over TLS, once a certificate and its key are set.
     #[env("MQTT_SERVER_TLS_HOST", default = "0.0.0.0")]
