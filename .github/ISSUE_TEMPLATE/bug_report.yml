@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in WireFleet doesn't work as it should.
+labels: [bug]
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Thanks for reporting! Please **don't** report security problems here; see SECURITY.md instead.
+    - type: textarea
+      id: what-happened
+      attributes:
+          label: What happened?
+          description: What did you do, what did you expect, and what happened instead?
+      validations:
+          required: true
+    - type: textarea
+      id: steps
+      attributes:
+          label: Steps to reproduce
+          placeholder: |
+              1. Create a device with ...
+              2. Publish `{"temperature": 21.5}` to ...
+              3. ...
+      validations:
+          required: true
+    - type: input
+      id: version
+      attributes:
+          label: WireFleet commit or version
+          placeholder: e.g. 6152bb1
+      validations:
+          required: true
+    - type: textarea
+      id: environment
+      attributes:
+          label: Environment
+          description: OS, PostgreSQL version, browser, and the device or MQTT client if one is involved.
+    - type: textarea
+      id: logs
+      attributes:
+          label: Logs
+          description: Relevant server output. Remove tokens, passwords and other secrets first.
+          render: text

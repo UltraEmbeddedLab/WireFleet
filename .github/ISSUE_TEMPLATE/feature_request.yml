@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an idea for WireFleet.
+labels: [enhancement]
+body:
+    - type: textarea
+      id: problem
+      attributes:
+          label: What problem would this solve?
+          description: Describe what you're trying to do with your devices or dashboards.
+      validations:
+          required: true
+    - type: textarea
+      id: solution
+      attributes:
+          label: How could WireFleet help?
+          description: The behavior you have in mind. Alternatives you considered are welcome too.

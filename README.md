@@ -23,12 +23,15 @@ and control them from a modern web dashboard — on your own infrastructure.
 Requirements: a recent stable Rust toolchain, Node.js 24+, and PostgreSQL.
 
 ```sh
-cp .env.example .env      # then fill in your local values
+cargo run -- key:generate   # creates .env from .env.example with a fresh APP_KEY
+# set DATABASE_URL in .env
 npm install
 cargo run -- migrate
-cargo run -- serve
-npm run dev               # in a second terminal
+npm run dev                 # web server, queue worker and Vite together
 ```
+
+Then open `http://localhost:8000` and register. For a test user and a sample device, run
+`cargo run -- migrate --seed` instead; [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
 ## Devices over MQTT
 
@@ -217,21 +220,18 @@ or forever, the default.
 - Text values that start like a spreadsheet formula (`=`, `+`, `-`, `@`) are exported with a
   leading `'`, so opening the file in a spreadsheet doesn't run what a device sent.
 
-## Development
+## Contributing
 
-```sh
-cargo test
-cargo clippy --all-targets
-cargo fmt
-npm run types:check
-npm run check
-```
+Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, the
+checks CI runs, and how to propose a change. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md). Notable changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security
 
 Never commit credentials, API keys, private keys/certificates or MQTT passwords.
 Configuration belongs in your local `.env` (ignored by git); `.env.example` only
-documents the variable names. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+documents the variable names. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities and
+for running WireFleet securely.
 
 ## License
 

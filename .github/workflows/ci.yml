@@ -78,6 +78,22 @@ jobs:
             - name: Build assets
               run: npm run build
 
+            - name: Audit dependencies
+              run: npm audit --audit-level=high
+
+    audit:
+        name: Rust dependency audit
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: taiki-e/install-action@v2
+              with:
+                  tool: cargo-audit
+
+            - name: Audit dependencies
+              run: cargo audit
+
     secrets:
         name: Secret scan
         runs-on: ubuntu-latest
@@ -86,6 +102,9 @@ jobs:
               with:
                   fetch-depth: 0
 
-            - uses: gitleaks/gitleaks-action@v2
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            # The gitleaks CLI scans the whole history; the gitleaks GitHub Action needs a paid
+            # license for repositories owned by an organization.
+            - name: Scan history for secrets
+              run: >-
+                  docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo"
+                  ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --verbose
