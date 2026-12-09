@@ -12,6 +12,15 @@ updates:
       directory: /
       schedule:
           interval: weekly
+      ignore:
+          # vite-plus and the Vite alias in package.json's overrides move together: update them
+          # with `vp migrate`, not one at a time.
+          - dependency-name: vite-plus
+          - dependency-name: vite
+          - dependency-name: '@voidzero-dev/*'
+          # Major versions need a look at their upgrade notes first.
+          - dependency-name: '*'
+            update-types: ['version-update:semver-major']
       groups:
           npm:
               patterns: ['*']
