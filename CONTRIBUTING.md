@@ -35,8 +35,8 @@ Open `http://localhost:8000` and log in as `test@example.com` with the password 
 seeders print the sample device's token. These accounts are for development only; never seed a
 production database.
 
-The MQTT broker starts with the web server on port 1883. See the README for TLS and device
-certificates.
+The MQTT broker starts with the web server on port 1883. See
+[docs/mqtt-tls.md](docs/mqtt-tls.md) for TLS and device certificates.
 
 ## Project layout
 
@@ -66,7 +66,7 @@ agent, [`AGENTS.md`](AGENTS.md) and `.agents/skills/` describe the project's con
 - Write feature tests for behavior changes (`tests/`). Bug fixes should come with a test that
   failed before the fix.
 - Never commit secrets: `.env`, tokens, private keys or certificates. CI scans every push.
-- Update the README when you change what users or devices see, and add a line to the
+- Update the documentation in `docs/` when you change what users or devices see, and add a line to the
   `Unreleased` section of [CHANGELOG.md](CHANGELOG.md).
 
 Before you open a pull request, run the same checks as CI:

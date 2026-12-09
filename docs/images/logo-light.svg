@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72" fill="none">
+  <title>WireFleet</title>
+  <defs>
+    <linearGradient id="mark" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <g transform="scale(2.25)">
+    <rect width="32" height="32" rx="9" fill="url(#mark)"/>
+    <path d="M7 11 11.5 22 16 14 20.5 22 25 11" stroke="white" stroke-opacity="0.85" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="7" cy="11" r="2.25" fill="white"/>
+    <circle cx="11.5" cy="22" r="2.25" fill="white"/>
+    <circle cx="16" cy="14" r="2.75" fill="white"/>
+    <circle cx="20.5" cy="22" r="2.25" fill="white"/>
+    <circle cx="25" cy="11" r="2.25" fill="white"/>
+  </g>
+  <text x="90" y="50" fill="#18181b" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-0.5">WireFleet</text>
+</svg>

@@ -8,7 +8,10 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 
 ## [Unreleased]
 
-The first public version of WireFleet.
+## [0.1.0] - 2026-12-09
+
+The first public version of WireFleet. It's a work in progress: it works and is tested, but expect
+rough edges and breaking changes until 1.0.
 
 ### Added
 
@@ -38,11 +41,26 @@ The first public version of WireFleet.
 - **Readings retention and export:** a per-workspace retention period and streamed CSV export
   with spreadsheet formula escaping.
 - Contribution guide, code of conduct, security policy, issue and pull request templates.
+- Documentation in `docs/`: installation, devices, MQTT over TLS, firmware updates, triggers and
+  schedules.
 - CI: formatting, Clippy, tests on PostgreSQL, frontend checks, secret scanning, and dependency
   audits for Rust and npm.
 
-### Changed
+### Security
 
-- Upgraded Laravel for Rust to 0.3, which replaces `sqlx` with its own database drivers.
+- Trigger webhooks only reach public addresses and don't follow redirects, unless
+  `WEBHOOK_ALLOW_PRIVATE` allows private networks.
+- Trigger emails go only to members of the workspace, and a trigger sends at most 20 alerts an hour.
+- Plain MQTT listens on `127.0.0.1` by default; devices on other machines use TLS.
+- The MQTT broker limits connections per IP address (`MQTT_MAX_CONNECTIONS_PER_IP`), gives new
+  connections one deadline for TLS and CONNECT, times out slow authentication, caps the filters of
+  one SUBSCRIBE, and closes idle MQTT 3.1.1 clients too.
+- Devices may publish 120 value messages a minute over MQTT, like over HTTP, and can't publish
+  retained messages.
+- A device with a certificate can no longer use its token for the HTTP API.
+- Registration, password resets and logins from one address are rate limited.
+- On Linux and macOS, private keys written by `mqtt:device-ca` and `mqtt:certificate` are readable
+  by their owner only.
 
-[Unreleased]: https://github.com/UltraEmbeddedLab/WireFleet/commits/main
+[Unreleased]: https://github.com/UltraEmbeddedLab/WireFleet/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/UltraEmbeddedLab/WireFleet/releases/tag/v0.1.0

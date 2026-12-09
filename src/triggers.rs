@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn signatures_match_the_recipe_receivers_follow() {
-        // Computed with the Python receiver from the README...
+        // Computed with the Python receiver from docs/automations.md...
         assert_eq!(
             sign("wfw_test", 1_700_000_000, br#"{"event":"trigger.fired"}"#),
             "sha256=16e73b2958373e0f61d54d0d729e417fb6b7f57b3607e727c6865af040a53d17"
