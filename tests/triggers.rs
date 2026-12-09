@@ -574,6 +574,7 @@ async fn webhooks_never_reach_private_addresses(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn triggers_send_a_limited_number_of_alerts_an_hour(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let Setup {
         device, temperature, ..
     } = setup(WorkspaceRole::Admin).await?;

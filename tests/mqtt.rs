@@ -343,6 +343,8 @@ async fn assert_disconnected(events: &mut Events, reason: impl Into<Option<Reaso
 
 #[laravel::test]
 async fn devices_publish_a_limited_number_of_values_a_minute(app: Application) -> laravel::Result<()> {
+    // The limit gives an attempt back every half second, which a slow machine would see...
+    app.freeze_time();
     let Setup {
         device, temperature, ..
     } = setup().await?;

@@ -117,6 +117,7 @@ async fn login_attempts_are_throttled(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn login_attempts_from_one_address_are_throttled_across_accounts(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let user = create!(User::factory() { password: "password" }).await?;
 
     for attempt in 0..20 {
@@ -137,6 +138,7 @@ async fn login_attempts_from_one_address_are_throttled_across_accounts(app: Appl
 
 #[laravel::test]
 async fn registrations_are_throttled(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
     let register = |email: String| {
         app.post("/register").form([
             ("name", "Ada".to_owned()),
