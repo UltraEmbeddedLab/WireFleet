@@ -3,6 +3,6 @@
 useDefault = true
 
 [[allowlists]]
-description = "Placeholders in the device connection examples, not real tokens"
+description = "Placeholders in the device examples and docs, not real tokens"
 regexTarget = "line"
-regexes = ['''YOUR_DEVICE_TOKEN''']
+regexes = ['''\b(YOUR_)?DEVICE_TOKEN\b''']
