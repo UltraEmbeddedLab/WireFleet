@@ -1,101 +1,168 @@
-<!DOCTYPE html>
+<!doctype html>
 <!--
   The repository's social preview (1280×640). Render it with:
   chrome --headless=new --window-size=1280,640 --hide-scrollbars --screenshot=social-preview.png social-preview.html
 -->
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>WireFleet social preview</title>
-<style>
-    * { box-sizing: border-box; margin: 0; }
-    html, body { width: 1280px; height: 640px; overflow: hidden; }
-    body {
-        font-family: 'Segoe UI', Inter, Helvetica, Arial, sans-serif;
-        color: #fafafa;
-        background:
-            radial-gradient(circle at 18% 38%, rgba(34, 211, 238, 0.22), transparent 38%),
-            radial-gradient(circle at 92% 90%, rgba(16, 185, 129, 0.18), transparent 40%),
-            linear-gradient(135deg, #09090b 0%, #0c1220 100%);
-        position: relative;
-    }
-    .dots {
-        position: absolute; inset: 0;
-        background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1.5px, transparent 1.5px);
-        background-size: 32px 32px;
-        mask-image: linear-gradient(90deg, transparent 35%, black 100%);
-    }
-    .network { position: absolute; right: 24px; top: 48px; width: 440px; height: 410px; opacity: 0.28; }
-    .content { position: absolute; left: 96px; top: 112px; right: 96px; }
-    .brand { display: flex; align-items: center; gap: 40px; }
-    .brand svg { width: 168px; height: 168px; filter: drop-shadow(0 18px 40px rgba(16, 185, 129, 0.35)); }
-    h1 { font-size: 112px; font-weight: 700; letter-spacing: -3px; line-height: 1; }
-    .tagline { margin-top: 14px; font-size: 34px; color: #a1a1aa; }
-    .chips { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 64px; }
-    .chip {
-        padding: 10px 22px; border-radius: 999px; font-size: 24px; color: #e4e4e7;
-        background: rgba(24, 24, 27, 0.85); border: 1px solid #27272a;
-    }
-    .chip b { color: #34d399; font-weight: 600; }
-    .footer {
-        position: absolute; left: 96px; right: 96px; bottom: 56px;
-        display: flex; justify-content: space-between; font-size: 24px; color: #71717a;
-    }
-</style>
-</head>
-<body>
-    <div class="dots"></div>
+    <head>
+        <meta charset="utf-8" />
+        <title>WireFleet social preview</title>
+        <style>
+            * {
+                box-sizing: border-box;
+                margin: 0;
+            }
+            html,
+            body {
+                width: 1280px;
+                height: 640px;
+                overflow: hidden;
+            }
+            body {
+                font-family: 'Segoe UI', Inter, Helvetica, Arial, sans-serif;
+                color: #fafafa;
+                background:
+                    radial-gradient(circle at 18% 38%, rgba(34, 211, 238, 0.22), transparent 38%),
+                    radial-gradient(circle at 92% 90%, rgba(16, 185, 129, 0.18), transparent 40%),
+                    linear-gradient(135deg, #09090b 0%, #0c1220 100%);
+                position: relative;
+            }
+            .dots {
+                position: absolute;
+                inset: 0;
+                background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1.5px, transparent 1.5px);
+                background-size: 32px 32px;
+                mask-image: linear-gradient(90deg, transparent 35%, black 100%);
+            }
+            .network {
+                position: absolute;
+                right: 24px;
+                top: 48px;
+                width: 440px;
+                height: 410px;
+                opacity: 0.28;
+            }
+            .content {
+                position: absolute;
+                left: 96px;
+                top: 112px;
+                right: 96px;
+            }
+            .brand {
+                display: flex;
+                align-items: center;
+                gap: 40px;
+            }
+            .brand svg {
+                width: 168px;
+                height: 168px;
+                filter: drop-shadow(0 18px 40px rgba(16, 185, 129, 0.35));
+            }
+            h1 {
+                font-size: 112px;
+                font-weight: 700;
+                letter-spacing: -3px;
+                line-height: 1;
+            }
+            .tagline {
+                margin-top: 14px;
+                font-size: 34px;
+                color: #a1a1aa;
+            }
+            .chips {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 14px;
+                margin-top: 64px;
+            }
+            .chip {
+                padding: 10px 22px;
+                border-radius: 999px;
+                font-size: 24px;
+                color: #e4e4e7;
+                background: rgba(24, 24, 27, 0.85);
+                border: 1px solid #27272a;
+            }
+            .chip b {
+                color: #34d399;
+                font-weight: 600;
+            }
+            .footer {
+                position: absolute;
+                left: 96px;
+                right: 96px;
+                bottom: 56px;
+                display: flex;
+                justify-content: space-between;
+                font-size: 24px;
+                color: #71717a;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="dots"></div>
 
-    <svg class="network" width="560" height="520" viewBox="0 0 560 520" fill="none">
-        <g stroke="#10b981" stroke-width="2">
-            <path d="M40 120 170 330 300 180 430 360 540 140"/>
-            <path d="M170 330 230 480 300 180"/>
-            <path d="M430 360 500 500"/>
-            <path d="M300 180 350 40 540 140"/>
-        </g>
-        <g fill="#22d3ee">
-            <circle cx="40" cy="120" r="8"/><circle cx="170" cy="330" r="8"/>
-            <circle cx="300" cy="180" r="11"/><circle cx="430" cy="360" r="8"/>
-            <circle cx="540" cy="140" r="8"/><circle cx="230" cy="480" r="6"/>
-            <circle cx="500" cy="500" r="6"/><circle cx="350" cy="40" r="6"/>
-        </g>
-    </svg>
+        <svg class="network" width="560" height="520" viewBox="0 0 560 520" fill="none">
+            <g stroke="#10b981" stroke-width="2">
+                <path d="M40 120 170 330 300 180 430 360 540 140" />
+                <path d="M170 330 230 480 300 180" />
+                <path d="M430 360 500 500" />
+                <path d="M300 180 350 40 540 140" />
+            </g>
+            <g fill="#22d3ee">
+                <circle cx="40" cy="120" r="8" />
+                <circle cx="170" cy="330" r="8" />
+                <circle cx="300" cy="180" r="11" />
+                <circle cx="430" cy="360" r="8" />
+                <circle cx="540" cy="140" r="8" />
+                <circle cx="230" cy="480" r="6" />
+                <circle cx="500" cy="500" r="6" />
+                <circle cx="350" cy="40" r="6" />
+            </g>
+        </svg>
 
-    <div class="content">
-        <div class="brand">
-            <svg viewBox="0 0 32 32" fill="none">
-                <defs>
-                    <linearGradient id="mark" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-                        <stop stop-color="#22d3ee"/>
-                        <stop offset="1" stop-color="#10b981"/>
-                    </linearGradient>
-                </defs>
-                <rect width="32" height="32" rx="9" fill="url(#mark)"/>
-                <path d="M7 11 11.5 22 16 14 20.5 22 25 11" stroke="white" stroke-opacity="0.85" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                <circle cx="7" cy="11" r="2.25" fill="white"/>
-                <circle cx="11.5" cy="22" r="2.25" fill="white"/>
-                <circle cx="16" cy="14" r="2.75" fill="white"/>
-                <circle cx="20.5" cy="22" r="2.25" fill="white"/>
-                <circle cx="25" cy="11" r="2.25" fill="white"/>
-            </svg>
-            <div>
-                <h1>WireFleet</h1>
-                <p class="tagline">Open-source, self-hosted IoT platform</p>
+        <div class="content">
+            <div class="brand">
+                <svg viewBox="0 0 32 32" fill="none">
+                    <defs>
+                        <linearGradient id="mark" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                            <stop stop-color="#22d3ee" />
+                            <stop offset="1" stop-color="#10b981" />
+                        </linearGradient>
+                    </defs>
+                    <rect width="32" height="32" rx="9" fill="url(#mark)" />
+                    <path
+                        d="M7 11 11.5 22 16 14 20.5 22 25 11"
+                        stroke="white"
+                        stroke-opacity="0.85"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                    <circle cx="7" cy="11" r="2.25" fill="white" />
+                    <circle cx="11.5" cy="22" r="2.25" fill="white" />
+                    <circle cx="16" cy="14" r="2.75" fill="white" />
+                    <circle cx="20.5" cy="22" r="2.25" fill="white" />
+                    <circle cx="25" cy="11" r="2.25" fill="white" />
+                </svg>
+                <div>
+                    <h1>WireFleet</h1>
+                    <p class="tagline">Open-source, self-hosted IoT platform</p>
+                </div>
+            </div>
+
+            <div class="chips">
+                <span class="chip"><b>Single</b> Rust binary</span>
+                <span class="chip">Built-in <b>MQTT</b> 3.1.1 &amp; 5.0</span>
+                <span class="chip"><b>Live</b> dashboards</span>
+                <span class="chip"><b>OTA</b> firmware updates</span>
+                <span class="chip"><b>TLS</b> &amp; device certificates</span>
             </div>
         </div>
 
-        <div class="chips">
-            <span class="chip"><b>Single</b> Rust binary</span>
-            <span class="chip">Built-in <b>MQTT</b> 3.1.1 &amp; 5.0</span>
-            <span class="chip"><b>Live</b> dashboards</span>
-            <span class="chip"><b>OTA</b> firmware updates</span>
-            <span class="chip"><b>TLS</b> &amp; device certificates</span>
+        <div class="footer">
+            <span>github.com/UltraEmbeddedLab/WireFleet</span>
+            <span>MIT · v0.1.0</span>
         </div>
-    </div>
-
-    <div class="footer">
-        <span>github.com/UltraEmbeddedLab/WireFleet</span>
-        <span>MIT · v0.1.0</span>
-    </div>
-</body>
+    </body>
 </html>
