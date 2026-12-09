@@ -244,3 +244,17 @@ async fn devices_that_come_back_on_their_old_firmware_failed_to_update(app: Appl
 
     Ok(())
 }
+
+#[laravel::test]
+async fn devices_report_versions_of_at_most_64_characters(_app: Application) -> laravel::Result<()> {
+    let device = Device::factory().create().await?;
+    let version = format!("1.0.0-{}", "x".repeat(300));
+    let status = json!({ "state": "running", "version": version }).to_string();
+
+    app::firmware::record_status(device.clone(), status.as_bytes()).await?;
+
+    let reported = Device::find_or_fail(device.id).await?.firmware_version;
+    assert_eq!(reported.map(|version| version.chars().count()), Some(64));
+
+    Ok(())
+}

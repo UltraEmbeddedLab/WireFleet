@@ -340,3 +340,48 @@ async fn assert_disconnected(events: &mut Events, reason: impl Into<Option<Reaso
         other => panic!("expected the broker to disconnect the device, got {other:?}"),
     }
 }
+
+#[laravel::test]
+async fn devices_publish_a_limited_number_of_values_a_minute(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup().await?;
+    let address = start_broker(&app).await?;
+    let (client, _) = connect_device(address, V5, &device).await;
+    let reading = || Publish {
+        topic: values_topic(device.id),
+        ..values(json!({ "temperature": 20 }))
+    };
+
+    for _ in 0..120 {
+        client.publish(reading()).await?;
+    }
+    assert!(matches!(
+        client.publish(reading()).await,
+        Err(Error::Rejected(ReasonCode::QuotaExceeded))
+    ));
+    assert_eq!(temperature.readings().count().await?, 120);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn devices_cant_publish_retained_messages(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup().await?;
+    let address = start_broker(&app).await?;
+
+    for protocol in [V311, V5] {
+        let (client, _) = connect_device(address, protocol, &device).await;
+        let retained = Publish {
+            topic: values_topic(device.id),
+            retain: true,
+            ..values(json!({ "temperature": 20 }))
+        };
+        assert!(client.publish(retained).await.is_err());
+    }
+    assert_eq!(temperature.readings().count().await?, 0);
+
+    Ok(())
+}

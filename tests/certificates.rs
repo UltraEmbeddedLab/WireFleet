@@ -233,3 +233,18 @@ async fn devices_with_a_certificate_connect_with_it_instead_of_their_token(_app:
 
     Ok(())
 }
+
+#[laravel::test]
+async fn devices_with_a_certificate_cant_use_their_token_over_http(app: Application) -> laravel::Result<()> {
+    let Setup { device, .. } = setup(WorkspaceRole::Admin).await?;
+    let poll = || {
+        app.get("/api/v1/values")
+            .header("authorization", format!("Bearer {TOKEN}"))
+    };
+
+    poll().await.assert_ok();
+    give_certificate(&device, &new_authority()?).await?;
+    poll().await.assert_status(401);
+
+    Ok(())
+}

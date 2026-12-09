@@ -61,7 +61,9 @@ SUBSCRIBE or UNSUBSCRIBE with more than `max_subscriptions` filters closes the c
 (`Quota exceeded` for MQTT 5.0 clients), and filters repeated in one SUBSCRIBE are subscribed and
 passed to `Handler::subscribed` once. `max_keep_alive` caps the keep alive of every client, MQTT
 3.1.1 included (keep alive 0 means the cap), and a client silent for 1.5 times it is closed. The
-defaults leave `max_connections_per_ip` at 100 and `max_keep_alive` unset.
+defaults leave `max_connections_per_ip` at 100 and `max_keep_alive` unset. Turning off
+`retain_available` refuses retained messages and wills, for brokers whose clients have no use for
+them.
 
 It does not support shared subscriptions (announced to MQTT 5.0 clients), enhanced
 authentication, MQTT 3.1, or keeping sessions across broker restarts.
