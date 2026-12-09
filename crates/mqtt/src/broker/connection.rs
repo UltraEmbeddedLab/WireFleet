@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -6,7 +8,7 @@ use std::time::Duration;
 use bytes::BytesMut;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 use tracing::{debug, info};
 
 use super::session::{Limits, Session};
@@ -22,6 +24,9 @@ use crate::transport::PacketStream;
 
 /// How long the broker spends telling a client why it closes the connection.
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The largest packet a client may send before it authenticated, enough for any realistic CONNECT.
+const MAX_CONNECT_SIZE: usize = 64 * 1024;
 
 /// Why a connection ends, which decides what MQTT 5.0 clients are told and whether the will is
 /// published.
@@ -48,14 +53,19 @@ pub(super) async fn run<H, S>(
     stream: S,
     address: SocketAddr,
     certificates: Vec<CertificateDer<'static>>,
+    connect_deadline: Instant,
 ) where
     H: Handler,
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let config = &broker.inner.config;
-    let mut stream = PacketStream::new(stream, ProtocolVersion::V311, config.max_packet_size);
+    let mut stream = PacketStream::new(
+        stream,
+        ProtocolVersion::V311,
+        config.max_packet_size.min(MAX_CONNECT_SIZE),
+    );
 
-    let connect = match timeout(config.connect_timeout, stream.read()).await {
+    let connect = match timeout_at(connect_deadline, stream.read()).await {
         Ok(Ok(Some(Packet::Connect(connect)))) => *connect,
         Ok(Err(Error::Decode(DecodeError::UnsupportedProtocolVersion(level)))) => {
             debug!(%address, level, "refused an unsupported MQTT protocol level");
@@ -73,6 +83,8 @@ pub(super) async fn run<H, S>(
         Ok(Ok(None)) | Err(_) => return,
     };
 
+    stream.max_incoming_size = config.max_packet_size;
+
     let Some((mut connection, connack)) = Connection::open(broker, stream, connect, address, &certificates).await
     else {
         return;
@@ -82,8 +94,11 @@ pub(super) async fn run<H, S>(
 }
 
 async fn refuse<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut PacketStream<S>, reason: ReasonCode) {
-    let _ = stream.write(&Packet::ConnAck(ConnAck::new(reason, false))).await;
-    stream.shutdown().await;
+    let goodbye = async {
+        let _ = stream.write(&Packet::ConnAck(ConnAck::new(reason, false))).await;
+        stream.shutdown().await;
+    };
+    let _ = timeout(GOODBYE_TIMEOUT, goodbye).await;
 }
 
 struct Connection<H, S> {
@@ -334,15 +349,15 @@ where
     }
 
     async fn on_subscribe(&mut self, subscribe: Subscribe) -> Result<(), Exit> {
+        self.check_filter_count(subscribe.subscriptions.len())?;
         let identifier = subscribe.properties.subscription_identifiers.first().copied();
-        let refusals: Vec<Option<ReasonCode>> = subscribe
-            .subscriptions
+        let distinct = distinct_subscriptions(&subscribe.subscriptions);
+        let refusals: Vec<Option<ReasonCode>> = distinct
             .iter()
             .map(|subscription| self.refusal(&subscription.filter))
             .collect();
-        let reasons: Vec<ReasonCode> = self.with_state(|state| {
-            subscribe
-                .subscriptions
+        let granted: Vec<ReasonCode> = self.with_state(|state| {
+            distinct
                 .iter()
                 .zip(&refusals)
                 .map(|(subscription, refusal)| {
@@ -350,11 +365,15 @@ where
                 })
                 .collect()
         })?;
-        let accepted: Vec<Subscription> = subscribe
+        let outcomes: HashMap<&str, ReasonCode> = distinct
+            .iter()
+            .map(|subscription| subscription.filter.as_str())
+            .zip(granted)
+            .collect();
+        let reasons = subscribe
             .subscriptions
-            .into_iter()
-            .zip(&reasons)
-            .filter_map(|(subscription, reason)| (!reason.is_error()).then_some(subscription))
+            .iter()
+            .map(|subscription| outcomes[subscription.filter.as_str()])
             .collect();
         let suback = SubAck {
             packet_id: subscribe.packet_id,
@@ -364,7 +383,10 @@ where
         self.send(&Packet::SubAck(suback)).await?;
 
         let queue_limit = self.broker.inner.config.max_queued_messages;
-        for subscription in &accepted {
+        for subscription in distinct
+            .iter()
+            .filter(|subscription| !outcomes[subscription.filter.as_str()].is_error())
+        {
             let messages = self
                 .broker
                 .inner
@@ -382,6 +404,15 @@ where
         self.flush().await
     }
 
+    /// Closes the connection of a client that packs more filters into one packet than it may
+    /// subscribe to in total.
+    fn check_filter_count(&self, count: usize) -> Result<(), Exit> {
+        match count > self.broker.inner.config.max_subscriptions {
+            true => Err(Exit::Closed(ReasonCode::QuotaExceeded)),
+            false => Ok(()),
+        }
+    }
+
     fn refusal(&self, filter: &str) -> Option<ReasonCode> {
         if filter.starts_with(topic::SHARED_SUBSCRIPTION_PREFIX) {
             return Some(ReasonCode::SharedSubscriptionsNotSupported);
@@ -396,6 +427,7 @@ where
     }
 
     async fn on_unsubscribe(&mut self, unsubscribe: Unsubscribe) -> Result<(), Exit> {
+        self.check_filter_count(unsubscribe.filters.len())?;
         let reasons = self.with_state(|state| {
             unsubscribe
                 .filters
@@ -530,7 +562,14 @@ async fn authorize<H: Handler>(
         address: client.address,
         peer_certificates: certificates,
     };
-    handler.authenticate(&request).await?;
+    let config = &broker.inner.config;
+    match timeout(config.connect_timeout, handler.authenticate(&request)).await {
+        Ok(authenticated) => authenticated?,
+        Err(_) => {
+            debug!(client = %client.id, address = %client.address, "MQTT authentication timed out");
+            return Err(ReasonCode::ServerUnavailable);
+        }
+    }
 
     if let Some(will) = &connect.will
         && (will.topic.starts_with('$') || !handler.can_publish(client, &will.topic))
@@ -540,19 +579,33 @@ async fn authorize<H: Handler>(
     Ok(())
 }
 
-/// The idle timeout to enforce, and the Server Keep Alive to send when the broker overrides the
-/// keep alive an MQTT 5.0 client asked for.
-fn keep_alive(connect: &Connect, max: Option<u16>) -> (Option<Duration>, Option<u16>) {
-    let overridden = match max {
-        Some(max)
-            if connect.protocol == ProtocolVersion::V5 && (connect.keep_alive == 0 || connect.keep_alive > max) =>
-        {
-            Some(max)
+/// The latest of the subscriptions to each filter, in the order the filters first appear. A
+/// later subscription to a filter replaces an earlier one [MQTT-3.8.4-3].
+fn distinct_subscriptions(subscriptions: &[Subscription]) -> Vec<&Subscription> {
+    let mut positions: HashMap<&str, usize> = HashMap::new();
+    let mut distinct: Vec<&Subscription> = Vec::new();
+    for subscription in subscriptions {
+        match positions.entry(&subscription.filter) {
+            Entry::Occupied(position) => distinct[*position.get()] = subscription,
+            Entry::Vacant(position) => {
+                position.insert(distinct.len());
+                distinct.push(subscription);
+            }
         }
-        _ => None,
-    };
+    }
+    distinct
+}
+
+/// The idle timeout to enforce, and the Server Keep Alive to send when the broker overrides the
+/// keep alive an MQTT 5.0 client asked for. MQTT 3.1.1 clients get the same limit without being
+/// told.
+fn keep_alive(connect: &Connect, max: Option<u16>) -> (Option<Duration>, Option<u16>) {
+    let overridden = max.filter(|&max| connect.keep_alive == 0 || connect.keep_alive > max);
     let seconds = overridden.unwrap_or(connect.keep_alive);
     let idle_timeout = (seconds > 0).then(|| Duration::from_secs(seconds.into()) * 3 / 2);
 
-    (idle_timeout, overridden)
+    (
+        idle_timeout,
+        overridden.filter(|_| connect.protocol == ProtocolVersion::V5),
+    )
 }

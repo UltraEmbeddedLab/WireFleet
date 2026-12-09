@@ -11,7 +11,7 @@ mod subscriptions;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,7 +20,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tracing::{debug, warn};
 
@@ -37,21 +37,27 @@ const SWEEP_INTERVAL: Duration = Duration::from_millis(250);
 #[derive(Clone, Debug)]
 pub struct Config {
     pub max_connections: usize,
+    /// How many connections one IP address may have open at once, which keeps a single host from
+    /// using up `max_connections`.
+    pub max_connections_per_ip: usize,
     /// The largest packet clients may send, announced to MQTT 5.0 clients.
     pub max_packet_size: usize,
-    /// How long a new connection may take to finish its TLS handshake and send CONNECT.
+    /// How long a new connection may take to finish its TLS handshake and send CONNECT together,
+    /// and how long the handler may take to authenticate it.
     pub connect_timeout: Duration,
     /// How long writing to a client may stall, such as when it stops reading, before the broker
     /// closes the connection.
     pub write_timeout: Duration,
-    /// Tells MQTT 5.0 clients that ask for a longer (or no) keep alive to use this one instead.
+    /// Caps the keep alive of clients that ask for a longer one, or none. MQTT 5.0 clients are told
+    /// to use this one instead; MQTT 3.1.1 clients are closed when they stay silent for 1.5 times it.
     pub max_keep_alive: Option<u16>,
     /// How many incoming QoS 2 messages a client may have unreleased at once.
     pub receive_maximum: u16,
     /// How many outgoing QoS 1 and 2 messages may wait for acknowledgement per client.
     pub max_inflight: u16,
     pub max_queued_messages: usize,
-    /// How many topic filters one client may subscribe to.
+    /// How many topic filters one client may subscribe to, and the most filters one SUBSCRIBE or
+    /// UNSUBSCRIBE may carry.
     pub max_subscriptions: usize,
     pub max_retained_messages: usize,
     /// Caps how long sessions outlive their connection, including MQTT 3.1.1 persistent sessions.
@@ -63,6 +69,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             max_connections: 10_000,
+            max_connections_per_ip: 100,
             max_packet_size: 1024 * 1024,
             connect_timeout: Duration::from_secs(10),
             write_timeout: Duration::from_secs(30),
@@ -170,6 +177,7 @@ struct Inner<H> {
     handler: H,
     state: Mutex<State>,
     connections: Arc<Semaphore>,
+    address_connections: Arc<Mutex<HashMap<IpAddr, usize>>>,
     shutdown: watch::Sender<bool>,
     last_connection_id: AtomicU64,
     started: Instant,
@@ -180,6 +188,7 @@ impl<H: Handler> Broker<H> {
         Self {
             inner: Arc::new(Inner {
                 connections: Arc::new(Semaphore::new(config.max_connections)),
+                address_connections: Arc::default(),
                 state: Mutex::new(State::new(config.clone())),
                 config,
                 handler,
@@ -270,6 +279,14 @@ impl<H: Handler> Broker<H> {
                             continue;
                         }
                     };
+                    let Some(address_slot) = AddressSlot::acquire(
+                        &self.inner.address_connections,
+                        address.ip(),
+                        self.inner.config.max_connections_per_ip,
+                    ) else {
+                        warn!(%address, "refused an MQTT connection: the limit for its IP address is reached");
+                        continue;
+                    };
                     let Ok(permit) = Arc::clone(&self.inner.connections).try_acquire_owned() else {
                         warn!(%address, "refused an MQTT connection: the connection limit is reached");
                         continue;
@@ -279,10 +296,11 @@ impl<H: Handler> Broker<H> {
                     let broker = self.clone();
 
                     connections.spawn(async move {
-                        let _permit = permit;
-                        match timeout(broker.inner.config.connect_timeout, handshake).await {
+                        let _slots = (permit, address_slot);
+                        let deadline = Instant::now() + broker.inner.config.connect_timeout;
+                        match timeout_at(deadline, handshake).await {
                             Ok(Ok((stream, certificates))) => {
-                                connection::run(broker, stream, address, certificates).await;
+                                connection::run(broker, stream, address, certificates, deadline).await;
                             }
                             Ok(Err(error)) => debug!(%address, %error, "MQTT handshake failed"),
                             Err(_) => debug!(%address, "MQTT handshake timed out"),
@@ -308,6 +326,43 @@ impl<H: Handler> Broker<H> {
 
     fn assign_client_id(&self, connection_id: u64) -> String {
         format!("auto-{:x}-{connection_id}", self.inner.started.elapsed().as_nanos())
+    }
+}
+
+/// One of the connections an IP address may have open, released on drop.
+struct AddressSlot {
+    connections: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    ip: IpAddr,
+}
+
+impl AddressSlot {
+    fn acquire(connections: &Arc<Mutex<HashMap<IpAddr, usize>>>, ip: IpAddr, limit: usize) -> Option<Self> {
+        let ip = ip.to_canonical();
+        let mut counts = connections.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = counts.entry(ip).or_default();
+        if *count >= limit {
+            if *count == 0 {
+                counts.remove(&ip);
+            }
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            connections: Arc::clone(connections),
+            ip,
+        })
+    }
+}
+
+impl Drop for AddressSlot {
+    fn drop(&mut self) {
+        let mut counts = self.connections.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(&self.ip) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.ip);
+            }
+        }
     }
 }
 

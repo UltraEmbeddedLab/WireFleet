@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -1132,9 +1133,17 @@ async fn closes_connections_that_stop_reading() {
     );
     let (client_end, broker_end) = tokio::io::duplex(64 * 1024);
     let serving = broker.clone();
-    tokio::spawn(
-        async move { connection::run(serving, broker_end, "127.0.0.1:1883".parse().unwrap(), Vec::new()).await },
-    );
+    tokio::spawn(async move {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        connection::run(
+            serving,
+            broker_end,
+            "127.0.0.1:1883".parse().unwrap(),
+            Vec::new(),
+            deadline,
+        )
+        .await;
+    });
     let mut stalled = PacketStream::new(client_end, V311, usize::MAX);
     stalled
         .write(&Packet::Connect(Box::new(Connect::new(V311, "stalled"))))
@@ -1160,4 +1169,235 @@ async fn closes_connections_that_stop_reading() {
         sleep(Duration::from_millis(100)).await;
     }
     panic!("the broker kept a client that stopped reading");
+}
+
+/// A handler that records the filters it is asked to answer, and can be made to hang.
+#[derive(Default)]
+struct RecordingHandler {
+    subscribed: Mutex<Vec<String>>,
+    hang: bool,
+}
+
+impl Handler for RecordingHandler {
+    async fn authenticate(&self, _request: &ConnectRequest<'_>) -> Result<(), ReasonCode> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+
+    async fn subscribed(&self, _client: &ClientInfo, filter: &str) -> Vec<Publish> {
+        self.subscribed.lock().unwrap().push(filter.to_owned());
+        Vec::new()
+    }
+}
+
+async fn start_recording(config: Config, handler: RecordingHandler) -> (Broker<RecordingHandler>, SocketAddr) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let broker = Broker::new(config, handler);
+    let serving = broker.clone();
+    tokio::spawn(async move { serving.serve(listener).await });
+
+    (broker, address)
+}
+
+fn subscribe_packet(filters: &[(&str, QoS)]) -> Packet {
+    Packet::Subscribe(Subscribe {
+        packet_id: 1,
+        subscriptions: filters
+            .iter()
+            .map(|(filter, qos)| Subscription::new(*filter, *qos))
+            .collect(),
+        properties: Properties::default(),
+    })
+}
+
+#[tokio::test]
+async fn limits_the_connections_of_an_ip_address() {
+    let (_broker, address) = start(Config {
+        max_connections_per_ip: 2,
+        ..Config::default()
+    })
+    .await;
+    let first = TestClient::connected(address, V311, "first").await;
+    let _second = TestClient::connected(address, V311, "second").await;
+
+    let mut third = TestClient::open(address, V311).await;
+    let _ = third
+        .stream
+        .write(&Packet::Connect(Box::new(Connect::new(V311, "third"))))
+        .await;
+    third.assert_closed().await;
+
+    drop(first);
+    for _ in 0..30 {
+        let mut client = TestClient::open(address, V311).await;
+        let _ = client
+            .stream
+            .write(&Packet::Connect(Box::new(Connect::new(V311, "fourth"))))
+            .await;
+        if matches!(
+            timeout(WAIT, client.stream.read()).await,
+            Ok(Ok(Some(Packet::ConnAck(_))))
+        ) {
+            return;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the broker kept counting a connection that closed");
+}
+
+#[tokio::test]
+async fn the_connect_deadline_covers_the_handshake_and_the_connect_packet() {
+    let broker = Broker::new(
+        Config {
+            connect_timeout: Duration::from_millis(600),
+            ..Config::default()
+        },
+        TestHandler,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = broker.clone();
+    tokio::spawn(async move {
+        serving
+            .accept(listener, |stream| async move {
+                sleep(Duration::from_millis(400)).await;
+                Ok((stream, Vec::new()))
+            })
+            .await;
+    });
+
+    let mut client = TestClient::open(address, V311).await;
+    sleep(Duration::from_millis(800)).await;
+    let _ = client
+        .stream
+        .write(&Packet::Connect(Box::new(Connect::new(V311, "late"))))
+        .await;
+
+    client.assert_closed().await;
+}
+
+#[tokio::test]
+async fn limits_the_size_of_packets_sent_before_authenticating() {
+    let (_broker, address) = broker().await;
+    let mut connect = Connect::new(V311, "heavy");
+    connect.username = Some("d".repeat(1000));
+    connect.password = Some(Bytes::from(vec![0; 65_535]));
+    let mut client = TestClient::open(address, V311).await;
+    client.send(Packet::Connect(Box::new(connect))).await;
+    client.assert_closed().await;
+
+    let mut publisher = TestClient::connected(address, V311, "publisher").await;
+    let mut subscriber = TestClient::connected(address, V311, "subscriber").await;
+    subscriber.subscribe("big", QoS::AtMostOnce).await;
+    publisher.publish(Publish::new("big", vec![0; 100_000])).await;
+    assert_eq!(subscriber.receive_publish().await.payload.len(), 100_000);
+}
+
+#[tokio::test]
+async fn closes_connections_that_subscribe_to_more_filters_than_allowed() {
+    let (_broker, address) = start(Config {
+        max_subscriptions: 2,
+        ..Config::default()
+    })
+    .await;
+    let mut v5 = TestClient::connected(address, V5, "v5").await;
+    let mut v311 = TestClient::connected(address, V311, "v311").await;
+    let filters = [("a", QoS::AtMostOnce), ("b", QoS::AtMostOnce), ("c", QoS::AtMostOnce)];
+
+    v5.send(subscribe_packet(&filters)).await;
+    v5.assert_disconnected(ReasonCode::QuotaExceeded).await;
+    v311.send(subscribe_packet(&filters)).await;
+    v311.assert_closed().await;
+}
+
+#[tokio::test]
+async fn closes_connections_that_unsubscribe_from_more_filters_than_allowed() {
+    let (_broker, address) = start(Config {
+        max_subscriptions: 2,
+        ..Config::default()
+    })
+    .await;
+    let mut client = TestClient::connected(address, V5, "client").await;
+
+    client
+        .send(Packet::Unsubscribe(Unsubscribe {
+            packet_id: 1,
+            filters: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+            properties: Properties::default(),
+        }))
+        .await;
+
+    client.assert_disconnected(ReasonCode::QuotaExceeded).await;
+}
+
+#[tokio::test]
+async fn answers_duplicate_filters_in_one_subscribe_once() {
+    let (broker, address) = start_recording(Config::default(), RecordingHandler::default()).await;
+    let mut client = TestClient::connected(address, V5, "client").await;
+
+    client
+        .send(subscribe_packet(&[
+            ("a", QoS::AtMostOnce),
+            ("b", QoS::AtMostOnce),
+            ("a", QoS::AtLeastOnce),
+            ("a", QoS::ExactlyOnce),
+        ]))
+        .await;
+    let Packet::SubAck(suback) = client.receive().await else {
+        panic!("expected SUBACK");
+    };
+
+    assert_eq!(
+        suback.reasons,
+        [
+            ReasonCode::GrantedQoS2,
+            ReasonCode::Success,
+            ReasonCode::GrantedQoS2,
+            ReasonCode::GrantedQoS2
+        ]
+    );
+    client.send(Packet::PingReq).await;
+    assert_eq!(client.receive().await, Packet::PingResp);
+    assert_eq!(*broker.handler().subscribed.lock().unwrap(), ["a", "b"]);
+}
+
+#[tokio::test]
+async fn closes_connections_whose_authentication_takes_too_long() {
+    let (_broker, address) = start_recording(
+        Config {
+            connect_timeout: Duration::from_millis(300),
+            ..Config::default()
+        },
+        RecordingHandler {
+            hang: true,
+            ..RecordingHandler::default()
+        },
+    )
+    .await;
+
+    let (mut client, connack) = TestClient::connect(address, Connect::new(V311, "client")).await;
+
+    assert_eq!(connack.reason, ReasonCode::ServerUnavailable);
+    client.assert_closed().await;
+}
+
+#[tokio::test]
+async fn limits_the_keep_alive_of_mqtt_3_1_1_clients() {
+    let (_broker, address) = start(Config {
+        max_keep_alive: Some(1),
+        ..Config::default()
+    })
+    .await;
+    let mut forever = Connect::new(V311, "forever");
+    forever.keep_alive = 0;
+    let mut forever = TestClient::connected_with(address, forever).await;
+    let mut long = Connect::new(V311, "long");
+    long.keep_alive = u16::MAX;
+    let mut long = TestClient::connected_with(address, long).await;
+
+    forever.assert_closed().await;
+    long.assert_closed().await;
 }

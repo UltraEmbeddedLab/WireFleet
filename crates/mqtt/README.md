@@ -51,9 +51,17 @@ revoked), and `shutdown` disconnects every client and makes `serve` return.
 The broker supports QoS 0, 1 and 2, retained messages, wills with MQTT 5.0 will delays, persistent
 sessions with session expiry, keep alive, subscription options and identifiers, overlapping
 subscriptions, topic aliases from clients, message expiry, flow control through receive maximum,
-maximum packet size, and session takeover. `Config` limits connections, packet sizes, inflight and
-queued messages, subscriptions per client, retained messages and session lifetimes, and closes
-clients that stall the connection.
+maximum packet size, and session takeover. `Config` limits connections (in total and per IP
+address), packet sizes, inflight and queued messages, subscriptions per client, retained messages
+and session lifetimes, and closes clients that stall the connection.
+
+Against floods, a connection has `connect_timeout` for the TLS handshake and CONNECT together, and
+again for `Handler::authenticate`; packets before CONNECT completes may not exceed 64 KiB. A
+SUBSCRIBE or UNSUBSCRIBE with more than `max_subscriptions` filters closes the connection
+(`Quota exceeded` for MQTT 5.0 clients), and filters repeated in one SUBSCRIBE are subscribed and
+passed to `Handler::subscribed` once. `max_keep_alive` caps the keep alive of every client, MQTT
+3.1.1 included (keep alive 0 means the cap), and a client silent for 1.5 times it is closed. The
+defaults leave `max_connections_per_ip` at 100 and `max_keep_alive` unset.
 
 It does not support shared subscriptions (announced to MQTT 5.0 clients), enhanced
 authentication, MQTT 3.1, or keeping sessions across broker restarts.
