@@ -17,6 +17,4 @@ pub fn routes(route: &mut Router) {
             route.get("/values", values::index);
             route.post("/values", values::store);
         });
-
-    route.fallback(async || laravel::abort(404));
 }

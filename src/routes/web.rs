@@ -1,5 +1,5 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{PreventRequestForgery, Throttle};
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 use laravel::routing::resource;
 
@@ -47,7 +47,5 @@ pub fn routes(route: &mut Router) {
         resource!(workspaces::settings).single();
     });
 
-    route
-        .fallback(async || laravel::abort(404))
-        .without_middleware::<PreventRequestForgery>();
+    route.fallback(async || laravel::abort(404));
 }

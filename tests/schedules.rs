@@ -102,6 +102,7 @@ async fn managers_schedule_commands_for_read_write_variables(app: Application) -
 #[laravel::test]
 async fn schedules_send_their_command_once_on_their_days(app: Application) -> laravel::Result<()> {
     let Setup { relay, .. } = setup(WorkspaceRole::Admin).await?;
+    app.travel_to(monday(7, 59)?);
     create!(Schedule::factory() {
         variable: &relay,
         value: json!(true),
@@ -109,7 +110,6 @@ async fn schedules_send_their_command_once_on_their_days(app: Application) -> la
     })
     .await?;
 
-    app.travel_to(monday(7, 59)?);
     app.tick("schedules").await?;
     assert_eq!(desired(&relay).await?, None, "not before its time");
 
@@ -140,6 +140,7 @@ async fn schedules_send_their_command_once_on_their_days(app: Application) -> la
 #[laravel::test]
 async fn paused_or_long_missed_schedules_send_nothing(app: Application) -> laravel::Result<()> {
     let Setup { user, relay, .. } = setup(WorkspaceRole::Admin).await?;
+    app.travel_to(monday(7, 0)?);
     let schedule = create!(Schedule::factory() { variable: &relay }).await?;
 
     app.travel_to(monday(9, 30)?);
