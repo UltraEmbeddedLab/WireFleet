@@ -88,6 +88,7 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<TriggerInput>) -> l
     let watched = watched(&workspace, &input).await?;
     let webhook_url = input.webhook_url.filter(|url| !url.is_empty());
     alerts_somewhere(input.email.as_deref(), webhook_url.as_deref())?;
+    member_email(&workspace, input.email.as_deref()).await?;
 
     create!(Trigger {
         device_id: watched.device_id,
@@ -116,6 +117,7 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
         None => (trigger.webhook_url.clone(), trigger.webhook_secret.as_deref().cloned()),
     };
     alerts_somewhere(input.email.as_deref(), webhook_url.as_deref())?;
+    member_email(&workspace, input.email.as_deref()).await?;
 
     // The condition may hold already; the next report or check tells, and alerts if it does...
     update!(trigger {
@@ -191,6 +193,20 @@ async fn watched(workspace: &Workspace, input: &TriggerInput) -> laravel::Result
         variable_id: Some(variable.id),
         threshold: Some(threshold),
     })
+}
+
+/// Alerts go only to the workspace's own members, so nobody can make WireFleet mail strangers.
+async fn member_email(workspace: &Workspace, email: Option<&str>) -> laravel::Result<()> {
+    let Some(email) = email.filter(|email| !email.is_empty()) else {
+        return Ok(());
+    };
+    let members = workspace.members().query().get().await?;
+    if members.iter().any(|member| member.email.eq_ignore_ascii_case(email)) {
+        return Ok(());
+    }
+    let mut errors = InvalidInput::new();
+    errors.add("email", "Enter the email address of a member of this workspace.");
+    Err(errors.into())
 }
 
 fn alerts_somewhere(email: Option<&str>, webhook_url: Option<&str>) -> laravel::Result<()> {

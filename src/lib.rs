@@ -16,5 +16,6 @@ pub mod schedules;
 pub mod seeders;
 pub mod testing;
 pub mod triggers;
+pub mod webhooks;
 
 pub use app::{configure, create};

@@ -7,9 +7,9 @@
 //! trigger's secret, `X-WireFleet-Signature: sha256=<hex HMAC-SHA256 of "{timestamp}.{body}">`.
 
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::http::client;
 use laravel::mail::{self, Mailable};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::str::Uuid;
 use laravel::task;
 use serde_json::{Value, json};
@@ -18,9 +18,14 @@ use tracing::{error, warn};
 
 use crate::http::handlers::workspaces;
 use crate::models::{Condition, Device, Trigger, Variable};
+use crate::webhooks;
 
 /// How long a webhook may take to answer.
 const WEBHOOK_TIMEOUT_SECONDS: i64 = 10;
+
+/// How many alerts a trigger may send in an hour. A value that keeps crossing the threshold, or a
+/// device made to send such values, would otherwise send an email or webhook each time.
+const ALERTS_PER_HOUR: u32 = 20;
 
 #[derive(Mailable)]
 #[mail(subject = "{title}")]
@@ -94,7 +99,7 @@ pub async fn tick() -> laravel::Result<()> {
                 value: None,
             },
         };
-        alert.send(trigger, device, change)?;
+        alert.send(trigger, device, change).await?;
     }
 
     Ok(())
@@ -129,7 +134,7 @@ async fn check_reported(device: &Device, readings: &[(Variable, Value)]) -> lara
             variable: Some(variable),
             value: Some(value),
         };
-        alert.send(trigger, device, change)?;
+        alert.send(trigger, device, change).await?;
     }
 
     Ok(())
@@ -169,7 +174,18 @@ struct Alert<'a> {
 impl Alert<'_> {
     /// Sends the alert in the background, so a device's report doesn't wait for mail servers or
     /// webhooks.
-    fn send(self, trigger: &Trigger, device: &Device, change: Change) -> laravel::Result<()> {
+    async fn send(self, trigger: &Trigger, device: &Device, change: Change) -> laravel::Result<()> {
+        let key = format!("trigger-alerts:{}", trigger.id);
+        if rate_limit::attempt(&key, Limit::per_hour(ALERTS_PER_HOUR))
+            .await?
+            .is_err()
+        {
+            warn!(
+                trigger = trigger.id,
+                "a trigger sent too many alerts this hour, skipping one"
+            );
+            return Ok(());
+        }
         let url = route!(workspaces::devices::show, device.id)?;
 
         if let Some(webhook) = trigger.webhook_url.clone() {
@@ -189,7 +205,7 @@ impl Alert<'_> {
                 .map(|secret| sign(secret, timestamp, &body));
 
             task::background(async move {
-                let mut request = client::post(&webhook)
+                let mut request = webhooks::post(&webhook)?
                     .body(body, "application/json")
                     .header("x-wirefleet-event", change.event())
                     .header("x-wirefleet-timestamp", timestamp.to_string())

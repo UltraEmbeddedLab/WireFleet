@@ -93,7 +93,17 @@ async fn managers_add_triggers(app: Application) -> laravel::Result<()> {
             ("condition", "above"),
             ("variable_id", &temperature.id.to_string()),
             ("threshold", "30"),
-            ("email", "alerts@example.com"),
+            ("email", "someone@example.com"),
+        ])
+        .await
+        .assert_invalid(&["email"]);
+    app.post(format!("/workspaces/{}/triggers", workspace.id))
+        .acting_as(&user)
+        .form([
+            ("condition", "above"),
+            ("variable_id", &temperature.id.to_string()),
+            ("threshold", "30"),
+            ("email", &user.email.to_uppercase()),
         ])
         .await
         .assert_redirect_to(format!("/workspaces/{}/triggers", workspace.id));
@@ -358,7 +368,7 @@ async fn managers_edit_triggers_and_their_webhooks(app: Application) -> laravel:
     edit(removing).await.assert_invalid(&["email"]);
     let mut replacing = below("");
     replacing.push(("remove_webhook", "1".to_owned()));
-    replacing[3].1 = "alerts@example.com".to_owned();
+    replacing[3].1 = user.email.clone();
     edit(replacing).await.assert_redirect();
     let removed = Trigger::find_or_fail(trigger.id).await?;
     assert_eq!(removed.webhook_url, None);
@@ -527,6 +537,67 @@ async fn only_managers_see_webhook_secrets(app: Application) -> laravel::Result<
         .await
         .assert_inertia()
         .missing(&secret);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn webhooks_never_reach_private_addresses(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let http = client::fake();
+    for webhook in [
+        "http://127.0.0.1:8080/hook",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/hook",
+    ] {
+        create!(Trigger::factory() {
+            device: &device,
+            variable_id: Some(temperature.id),
+            condition: Condition::Above,
+            threshold: Some(json!(30.0)),
+            offline_minutes: None,
+            email: None,
+            webhook_url: Some(webhook),
+        })
+        .await?;
+    }
+
+    report(&app, json!({ "temperature": 31.5 })).await;
+    task::sleep(200.milliseconds()).await;
+
+    http.assert_sent_count(0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn triggers_send_a_limited_number_of_alerts_an_hour(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+        alert_on_clear: true,
+    })
+    .await?;
+
+    for _ in 0..15 {
+        report(&app, json!({ "temperature": 31 })).await;
+        report(&app, json!({ "temperature": 29 })).await;
+    }
+    mail.assert_sent_times::<TriggerFired>(20);
+
+    app.travel(61.minutes());
+    report(&app, json!({ "temperature": 31 })).await;
+    mail.assert_sent_times::<TriggerFired>(21);
 
     Ok(())
 }
