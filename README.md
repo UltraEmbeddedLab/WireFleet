@@ -10,6 +10,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/status-work%20in%20progress-orange.svg" alt="Work in progress">
   <img src="https://img.shields.io/badge/MQTT-3.1.1%20%7C%205.0-660066.svg" alt="MQTT 3.1.1 and 5.0">
+  <a href="https://x.com/gewaldbogdy"><img src="https://img.shields.io/badge/follow-%40gewaldbogdy-000000.svg?logo=x&logoColor=white" alt="Follow @gewaldbogdy on X"></a>
 </p>
 
 ## About WireFleet
@@ -35,6 +36,8 @@ together, backed by PostgreSQL.
 > [!WARNING]
 > WireFleet is a **work in progress**. It works and is tested, but expect rough edges and breaking
 > changes until 1.0. Feedback, bug reports and ideas are very welcome.
+
+Follow [@gewaldbogdy](https://x.com/gewaldbogdy) on X for updates and new releases.
 
 ## Getting started
 
