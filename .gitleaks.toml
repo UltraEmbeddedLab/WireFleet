@@ -1,0 +1,8 @@
+# Gitleaks scans every commit in CI. These rules extend its defaults.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Placeholders in the device connection examples, not real tokens"
+regexTarget = "line"
+regexes = ['''YOUR_DEVICE_TOKEN''']
