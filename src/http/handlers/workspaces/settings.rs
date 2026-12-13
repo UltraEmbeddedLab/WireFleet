@@ -16,12 +16,22 @@ pub struct WorkspaceSettings {
     retention_days: Option<i32>,
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
+pub async fn show(Authenticated(user): Authenticated<User>, mut workspace: Workspace) -> laravel::Result<Page> {
     user.authorize(WorkspacePolicy::manage, &workspace).await?;
+
+    workspace
+        .load_count((
+            Workspace::devices,
+            Workspace::dashboards,
+            Workspace::templates,
+            Workspace::firmwares,
+        ))
+        .await?;
+    let can_delete = user.can(WorkspacePolicy::delete, &workspace).await?;
 
     Ok(inertia::render(
         "workspaces/Settings",
-        props! { workspace, "retentionDays" => RETENTION_DAYS },
+        props! { workspace, "retentionDays" => RETENTION_DAYS, "canDelete" => can_delete },
     ))
 }
 

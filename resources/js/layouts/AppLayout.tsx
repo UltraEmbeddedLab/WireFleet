@@ -1,7 +1,6 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
     BellRing,
-    Boxes,
     CalendarClock,
     ChevronRight,
     CopyPlus,
@@ -11,12 +10,15 @@ import {
     LayoutGrid,
     LogOut,
     Menu,
+    Plus,
     Settings,
     X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
+import Toast from '@/components/Toast';
+import WorkspaceAvatar from '@/components/WorkspaceAvatar';
 import type { SharedProps } from '@/types';
 
 export interface Breadcrumb {
@@ -92,6 +94,8 @@ export default function AppLayout({ title, description, breadcrumbs = [], action
                     {children}
                 </main>
             </div>
+
+            <Toast />
         </div>
     );
 }
@@ -106,15 +110,37 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
             </NavItem>
 
             <div className="flex flex-col gap-1">
-                <p className="px-3 pb-1 text-xs font-medium tracking-wide text-zinc-400 uppercase">Workspaces</p>
+                <div className="flex items-center justify-between pr-1 pb-1 pl-3">
+                    <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">Workspaces</p>
+                    <Link
+                        href="/workspaces/create"
+                        className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900"
+                        aria-label="New workspace"
+                        title="New workspace"
+                    >
+                        <Plus className="size-4" />
+                    </Link>
+                </div>
+                {props.auth.workspaces.length === 0 && (
+                    <Link
+                        href="/workspaces/create"
+                        className="mx-1 rounded-lg border border-dashed border-zinc-300 px-3 py-2.5 text-sm text-zinc-500 transition hover:border-emerald-400 hover:text-emerald-700"
+                    >
+                        Create your first workspace
+                    </Link>
+                )}
                 {props.auth.workspaces.map((workspace) => {
                     const current = workspace.id === workspaceId;
 
                     return (
                         <div key={workspace.id} className="flex flex-col gap-1">
-                            <NavItem href={`/workspaces/${workspace.id}/devices`} icon={Boxes} active={false}>
+                            <Link
+                                href={`/workspaces/${workspace.id}/devices`}
+                                className={`flex items-center gap-3 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${current ? 'text-zinc-900' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}`}
+                            >
+                                <WorkspaceAvatar name={workspace.name} size="sm" />
                                 <span className="truncate">{workspace.name}</span>
-                            </NavItem>
+                            </Link>
                             {current && (
                                 <div className="ml-5 flex flex-col gap-1 border-l border-zinc-200 pl-2">
                                     <NavItem

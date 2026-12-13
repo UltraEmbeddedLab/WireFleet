@@ -8,6 +8,12 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 
 ## [Unreleased]
 
+### Added
+
+- **Create and delete workspaces:** any user can create more workspaces from the overview or the
+  sidebar, and becomes their owner. Owners can delete a workspace from its settings by typing its
+  name; its devices are disconnected and firmware images no other workspace uses are removed.
+
 ## [0.1.0] - 2026-12-09
 
 The first public version of WireFleet. It's a work in progress: it works and is tested, but expect

@@ -31,6 +31,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.get("/dashboard", dashboard::show);
         route.post("/logout", session::destroy);
+        resource!(workspaces);
         resource!(workspaces::devices).shallow();
         resource!(devices::variables).shallow();
         resource!(devices::token).single();

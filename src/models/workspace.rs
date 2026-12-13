@@ -85,6 +85,14 @@ impl WorkspaceRole {
             None => Access::deny_as_not_found(),
         }
     }
+
+    pub fn owner_access(role: Option<WorkspaceRole>) -> Access {
+        match role {
+            Some(WorkspaceRole::Owner) => Access::allow(),
+            Some(_) => Access::deny("Only workspace owners can do this."),
+            None => Access::deny_as_not_found(),
+        }
+    }
 }
 
 pub struct WorkspacePolicy;
@@ -97,6 +105,10 @@ impl WorkspacePolicy {
 
     pub async fn manage(user: &User, workspace: &Workspace) -> laravel::Result<Access> {
         Ok(WorkspaceRole::manager_access(user.role_in(workspace.id).await?))
+    }
+
+    pub async fn delete(user: &User, workspace: &Workspace) -> laravel::Result<Access> {
+        Ok(WorkspaceRole::owner_access(user.role_in(workspace.id).await?))
     }
 }
 
