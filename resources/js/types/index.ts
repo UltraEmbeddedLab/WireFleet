@@ -9,6 +9,11 @@ export interface User {
 
 export type WorkspaceRole = 'owner' | 'admin' | 'member';
 
+/** A user of a workspace, with their role in it and when they joined. */
+export interface Member extends User {
+    join: { role: WorkspaceRole; created_at: string };
+}
+
 export interface Workspace {
     id: number;
     name: string;

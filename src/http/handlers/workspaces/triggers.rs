@@ -200,8 +200,7 @@ async fn member_email(workspace: &Workspace, email: Option<&str>) -> laravel::Re
     let Some(email) = email.filter(|email| !email.is_empty()) else {
         return Ok(());
     };
-    let members = workspace.members().query().get().await?;
-    if members.iter().any(|member| member.email.eq_ignore_ascii_case(email)) {
+    if workspace.has_member_with_email(email).await? {
         return Ok(());
     }
     let mut errors = InvalidInput::new();

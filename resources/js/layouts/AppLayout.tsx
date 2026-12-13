@@ -12,12 +12,14 @@ import {
     Menu,
     Plus,
     Settings,
+    Users,
     X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
 import Toast from '@/components/Toast';
+import UserAvatar from '@/components/UserAvatar';
 import WorkspaceAvatar from '@/components/WorkspaceAvatar';
 import type { SharedProps } from '@/types';
 
@@ -185,6 +187,13 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                     >
                                         Schedules
                                     </NavItem>
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/members`}
+                                        icon={Users}
+                                        active={url.includes('/members')}
+                                    >
+                                        Members
+                                    </NavItem>
                                     {workspace.join?.role !== 'member' && (
                                         <NavItem
                                             href={`/workspaces/${workspace.id}/settings`}
@@ -230,9 +239,7 @@ function UserCard() {
 
     return (
         <div className="flex items-center gap-3 border-t border-zinc-200 p-4">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-cyan-400 to-emerald-500 text-sm font-semibold text-white">
-                {auth.user.name.charAt(0).toUpperCase()}
-            </span>
+            <UserAvatar name={auth.user.name} />
             <div className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm font-medium">{auth.user.name}</span>
                 <span className="truncate text-xs text-zinc-500">{auth.user.email}</span>

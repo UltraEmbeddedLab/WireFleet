@@ -49,6 +49,7 @@ pub fn routes(route: &mut Router) {
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();
         resource!(variables::readings);
+        resource!(workspaces::members);
         resource!(workspaces::settings).single();
     });
 

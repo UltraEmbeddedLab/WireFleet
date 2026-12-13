@@ -24,7 +24,7 @@ struct Setup {
 }
 
 async fn setup(role: WorkspaceRole) -> laravel::Result<Setup> {
-    let user = User::factory().create().await?;
+    let user = create!(User::factory() { email: "alerts@example.com" }).await?;
     let workspace = Workspace::factory()
         .has(Workspace::members, (&user, joined!(Membership { role })))
         .create()
@@ -56,6 +56,11 @@ async fn setup(role: WorkspaceRole) -> laravel::Result<Setup> {
         temperature,
         relay,
     })
+}
+
+async fn join(workspace: &Workspace, user: &User, role: WorkspaceRole) -> laravel::Result<()> {
+    workspace.members().attach((user, joined!(Membership { role }))).await?;
+    Ok(())
 }
 
 /// Webhooks go out in the background, so give them a moment.
@@ -415,10 +420,15 @@ async fn paused_triggers_stay_silent(app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn triggers_can_alert_when_their_condition_clears(app: Application) -> laravel::Result<()> {
     let Setup {
+        workspace,
         mut device,
         temperature,
         ..
     } = setup(WorkspaceRole::Admin).await?;
+    for email in ["values@example.com", "presence@example.com"] {
+        let member = create!(User::factory() { email }).await?;
+        join(&workspace, &member, WorkspaceRole::Member).await?;
+    }
     let mail = mail::fake();
     create!(Trigger::factory() {
         device: &device,
@@ -599,6 +609,34 @@ async fn triggers_send_a_limited_number_of_alerts_an_hour(app: Application) -> l
     app.travel(61.minutes());
     report(&app, json!({ "temperature": 31 })).await;
     mail.assert_sent_times::<TriggerFired>(21);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn alerts_stop_reaching_people_who_left_the_workspace(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user,
+        workspace,
+        device,
+        temperature,
+        ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+    })
+    .await?;
+    workspace.members().detach(&user).await?;
+
+    report(&app, json!({ "temperature": 31.5 })).await;
+
+    mail.assert_nothing_sent();
 
     Ok(())
 }

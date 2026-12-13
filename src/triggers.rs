@@ -17,7 +17,7 @@ use sha2::Sha256;
 use tracing::{error, warn};
 
 use crate::http::handlers::workspaces;
-use crate::models::{Condition, Device, Trigger, Variable};
+use crate::models::{Condition, Device, Trigger, Variable, Workspace};
 use crate::webhooks;
 
 /// How long a webhook may take to answer.
@@ -218,7 +218,13 @@ impl Alert<'_> {
             })?;
         }
 
-        if let Some(email) = &trigger.email {
+        // Checked again on every alert, since whoever the trigger mails may have left the workspace...
+        if let Some(email) = &trigger.email
+            && Workspace::find_or_fail(device.workspace_id)
+                .await?
+                .has_member_with_email(email)
+                .await?
+        {
             let sent = mail::to(email.as_str()).send_background(TriggerFired {
                 title: self.title,
                 details: self.details,

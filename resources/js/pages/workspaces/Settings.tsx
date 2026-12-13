@@ -1,7 +1,8 @@
 import { Form } from '@inertiajs/react';
-import { Trash2, TriangleAlert } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 
+import ConfirmDialog, { DangerButton, DialogActions } from '@/components/ConfirmDialog';
 import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
@@ -105,7 +106,7 @@ function Section({ title, description, children }: { title: string; description:
 }
 
 function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
-    const dialog = useRef<HTMLDialogElement>(null);
+    const [open, setOpen] = useState(false);
     const [typed, setTyped] = useState('');
     const losses = [
         plural(workspace.devices_count, 'device'),
@@ -113,40 +114,32 @@ function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
         plural(workspace.templates_count, 'template'),
         plural(workspace.firmwares_count, 'firmware image'),
     ];
+    const close = () => {
+        setOpen(false);
+        setTyped('');
+    };
 
     return (
         <>
             <button
                 type="button"
-                onClick={() => dialog.current?.showModal()}
+                onClick={() => setOpen(true)}
                 className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:border-red-300 hover:bg-red-100 focus-visible:ring-4 focus-visible:ring-red-500/20 focus-visible:outline-none"
             >
                 <Trash2 className="size-4" />
                 Delete workspace
             </button>
 
-            <dialog
-                ref={dialog}
-                onClick={(event) => event.target === dialog.current && dialog.current.close()}
-                onClose={() => setTyped('')}
-                className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white text-zinc-900 shadow-2xl ring-1 ring-zinc-900/10 transition duration-200 backdrop:bg-zinc-900/40 backdrop:backdrop-blur-sm starting:open:scale-95 starting:open:opacity-0"
+            <ConfirmDialog
+                open={open}
+                onClose={close}
+                title="Delete workspace?"
+                description="Everyone loses access to it, and its devices are disconnected right away."
             >
                 <Form action={`/workspaces/${workspace.id}`} method="delete" errorBag="deletion">
                     {({ errors, processing }) => (
                         <>
-                            <div className="flex flex-col gap-5 p-6">
-                                <div className="flex items-start gap-4">
-                                    <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600 ring-1 ring-red-100">
-                                        <TriangleAlert className="size-5" />
-                                    </span>
-                                    <div className="flex flex-col gap-1">
-                                        <h2 className="text-lg font-semibold tracking-tight">Delete workspace?</h2>
-                                        <p className="text-sm text-zinc-500">
-                                            Everyone loses access to it, and its devices are disconnected right away.
-                                        </p>
-                                    </div>
-                                </div>
-
+                            <div className="flex flex-col gap-5 px-6 pt-5">
                                 <div className="flex items-center gap-3 rounded-xl bg-zinc-50 p-3 ring-1 ring-zinc-200/70">
                                     <WorkspaceAvatar name={workspace.name} />
                                     <div className="flex min-w-0 flex-col">
@@ -154,37 +147,24 @@ function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
                                         <span className="text-xs text-zinc-500">{losses.join(' · ')}</span>
                                     </div>
                                 </div>
-
                                 <TextField
                                     label={`Type “${workspace.name}” to confirm`}
                                     name="name"
                                     value={typed}
                                     onChange={(event) => setTyped(event.target.value)}
                                     error={errors.name}
-                                    autoFocus
                                 />
                             </div>
-                            <div className="flex justify-end gap-2 rounded-b-2xl border-t border-zinc-100 bg-zinc-50/60 px-6 py-4">
-                                <button
-                                    type="button"
-                                    onClick={() => dialog.current?.close()}
-                                    className="inline-flex h-11 items-center rounded-lg px-4 text-sm font-medium text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={processing || typed !== workspace.name}
-                                    className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-red-500 focus-visible:ring-4 focus-visible:ring-red-500/30 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                                >
+                            <DialogActions onCancel={close}>
+                                <DangerButton type="submit" disabled={processing || typed !== workspace.name}>
                                     <Trash2 className="size-4" />
                                     Delete forever
-                                </button>
-                            </div>
+                                </DangerButton>
+                            </DialogActions>
                         </>
                     )}
                 </Form>
-            </dialog>
+            </ConfirmDialog>
         </>
     );
 }

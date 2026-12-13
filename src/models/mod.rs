@@ -20,4 +20,4 @@ pub use trigger::{Condition, Trigger, TriggerFactory};
 pub use user::{User, UserFactory};
 pub use variable::{Permission, ValueType, Variable, VariableFactory};
 pub use widget::{Widget, WidgetFactory, WidgetKind};
-pub use workspace::{Membership, Workspace, WorkspaceFactory, WorkspacePolicy, WorkspaceRole};
+pub use workspace::{Member, MemberPolicy, Membership, Workspace, WorkspaceFactory, WorkspacePolicy, WorkspaceRole};

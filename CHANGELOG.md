@@ -13,6 +13,14 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **Create and delete workspaces:** any user can create more workspaces from the overview or the
   sidebar, and becomes their owner. Owners can delete a workspace from its settings by typing its
   name; its devices are disconnected and firmware images no other workspace uses are removed.
+- **Members:** a Members page lists who is in a workspace. Owners and admins add people who
+  have an account by email, change roles and remove members; admins can't make or touch owners.
+  Anyone can leave, and a workspace always keeps at least one owner.
+
+### Changed
+
+- Triggers email someone only while they're still a member of the workspace, so people who
+  left or were removed stop getting its alerts.
 
 ## [0.1.0] - 2026-12-09
 
