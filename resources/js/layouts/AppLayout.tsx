@@ -80,7 +80,7 @@ export default function AppLayout({ title, description, breadcrumbs = [], action
                     <span className="font-semibold tracking-tight">WireFleet</span>
                 </header>
 
-                <main className="mx-auto flex max-w-6xl flex-col gap-8 px-6 py-8 lg:px-10 lg:py-10">
+                <main className="flex flex-col gap-8 px-6 py-8 lg:px-10 lg:py-10">
                     <div className="flex flex-wrap items-end justify-between gap-4">
                         <div className="flex flex-col gap-1.5">
                             {breadcrumbs.length > 0 && <Breadcrumbs items={breadcrumbs} />}

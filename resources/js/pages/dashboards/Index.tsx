@@ -36,7 +36,7 @@ export default function Index({ workspace, dashboards, canManage }: Props) {
                     action={addDashboard}
                 />
             ) : (
-                <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                     {dashboards.map((dashboard) => (
                         <li key={dashboard.id}>
                             <Link
