@@ -17,7 +17,9 @@ pub fn routes(route: &mut Router) {
             .post("/register", registration::store)
             .middleware(Throttle::per_minute(5).bucket("registration"));
         route.get("/login", session::create);
-        route.post("/login", session::store);
+        route
+            .post("/login", session::store)
+            .middleware(Throttle::per_minute(20).bucket("login"));
         route.get("/forgot-password", password_reset_link::create);
         route
             .post("/forgot-password", password_reset_link::store)

@@ -10,7 +10,7 @@ pub struct DeviceTokens;
 impl RequestGuard for DeviceTokens {
     type User = Device;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<Device>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<Device>> {
         let Some(token) = request.bearer_token() else {
             return Ok(None);
         };

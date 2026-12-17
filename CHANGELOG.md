@@ -21,6 +21,12 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 
 - Triggers email someone only while they're still a member of the workspace, so people who
   left or were removed stop getting its alerts.
+- Logging out ends only the current device's login. Other devices where someone chose "Remember
+  me" stay logged in; resetting the password still logs them out.
+- Too many logins for one account show how long to wait on the login form. Each address may send
+  20 logins a minute, now counting successful ones too.
+- Upgraded to Laravel for Rust 0.4. People who chose "Remember me" before have to log in again
+  once their session expires.
 
 ## [0.1.0] - 2026-12-09
 

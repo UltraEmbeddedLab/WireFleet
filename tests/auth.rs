@@ -110,6 +110,7 @@ async fn login_attempts_are_throttled(app: Application) -> laravel::Result<()> {
     app.post("/login")
         .form([("email", user.email.as_str()), ("password", "password")])
         .await
+        .assert_invalid(&["email"])
         .assert_guest();
 
     Ok(())
@@ -131,6 +132,7 @@ async fn login_attempts_from_one_address_are_throttled_across_accounts(app: Appl
     app.post("/login")
         .form([("email", user.email.as_str()), ("password", "password")])
         .await
+        .assert_status(429)
         .assert_guest();
 
     Ok(())
@@ -169,6 +171,37 @@ async fn users_can_log_out(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect_to("/")
         .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn logging_out_keeps_the_user_remembered_on_other_devices(app: Application) -> laravel::Result<()> {
+    let user = create!(User::factory() { password: "password" }).await?;
+    let log_in = || {
+        app.post("/login").form([
+            ("email", user.email.as_str()),
+            ("password", "password"),
+            ("remember", "on"),
+        ])
+    };
+    let laptop = log_in().await;
+    let phone = log_in().await;
+
+    app.post("/logout")
+        .with_cookies_from(&phone)
+        .await
+        .assert_redirect_to("/")
+        .assert_guest()
+        .assert_cookie_expired("remember_web");
+
+    // Only the remember cookie, as after the laptop's session expired...
+    let remembered = laptop.cookie("remember_web").expect("the login remembers the user");
+    app.get("/dashboard")
+        .cookie("remember_web", remembered)
+        .await
+        .assert_ok()
+        .assert_authenticated_as(&user);
 
     Ok(())
 }
