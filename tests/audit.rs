@@ -5,9 +5,9 @@ use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use app::audit;
+use app::audit::{self, Actor};
 use app::models::{
-    Action, AuditEntry, Dashboard, Device, Firmware, Membership, Permission, Schedule, Source, Template,
+    Action, ApiKey, AuditEntry, Dashboard, Device, Firmware, Membership, Permission, Schedule, Template,
     TemplateVariable, Trigger, User, ValueType, Variable, Widget, Workspace, WorkspaceRole,
 };
 use app::mqtt::{Authority, Certificates};
@@ -183,6 +183,15 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
     ])
     .await?;
 
+    let key = [("name", "Grafana"), ("scope", "control"), ("expires_in_days", "")];
+    post(at("api-keys"), &key).await;
+    delete(format!("/api-keys/{}", ApiKey::query().sole().await?.id)).await;
+    check(&[
+        (Action::ApiKeyAdded, "Grafana", "May read and control"),
+        (Action::ApiKeyRemoved, "Grafana", ""),
+    ])
+    .await?;
+
     post(at("dashboards"), &[("name", "Overview")]).await;
     let dashboard = Dashboard::query().sole().await?;
     let widget = [("variable_id", relay.id.to_string()), ("kind", "switch".to_owned())];
@@ -342,8 +351,8 @@ async fn owners_and_admins_read_the_audit_log(app: Application) -> laravel::Resu
     let outsider = User::factory().create().await?;
     let foreign = Workspace::factory().create().await?;
     audit::record(&admin, workspace.id, Action::DeviceAdded, "Pico", "").await?;
-    let (source, action) = (Source::Assistant, Action::CommandSent);
-    audit::record_from(source, &outsider, workspace.id, action, "Pico: Relay", "true").await?;
+    let (actor, action) = (Actor::Assistant(&outsider), Action::CommandSent);
+    audit::record(actor, workspace.id, action, "Pico: Relay", "true").await?;
     audit::record(&admin, foreign.id, Action::DeviceAdded, "Not theirs", "").await?;
     let page = |user: &User, query: &str| {
         app.get(format!("/workspaces/{}/audit{query}", workspace.id))

@@ -1,20 +1,19 @@
 use laravel::auth::Authenticated;
 use laravel::config::Section;
+use laravel::db::Builder;
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::audit::{self, or_none};
+use crate::actions::{add_device, change_device, remove_device};
 use crate::config::mqtt::Mqtt;
 use crate::http::handlers::workspaces::alarms;
 use crate::http::pagination;
-use crate::live;
-use crate::models::{Action, Device, DevicePolicy, Firmware, Template, User, Variable, Workspace, WorkspacePolicy};
-use crate::mqtt::{Certificates, Endpoint, Server};
+use crate::models::{Device, DevicePolicy, Firmware, Template, User, Variable, Workspace, WorkspacePolicy};
+use crate::mqtt::{Certificates, Endpoint};
 
 const DEVICES_PER_PAGE: u64 = 50;
 
@@ -59,6 +58,39 @@ pub struct Filters {
     status: Status,
 }
 
+impl Filters {
+    /// A workspace's devices that match the search and the tag, whatever their status.
+    fn found(&self, workspace_id: u64) -> Builder<Device> {
+        let mut found = Device::query().filter(Device::workspace_id.eq(workspace_id));
+        if let Some(search) = self.search.as_deref().map(str::trim) {
+            found = match search.parse::<Uuid>() {
+                Ok(id) => found.filter(Device::id.eq(id)),
+                Err(_) => found.filter(Device::name.contains(search)),
+            };
+        }
+        match &self.tag {
+            Some(tag) => found.filter(Device::tags.json_contains(tag)),
+            None => found,
+        }
+    }
+
+    /// A workspace's devices that match every filter.
+    pub fn shown(&self, workspace_id: u64) -> Builder<Device> {
+        self.status.among(self.found(workspace_id))
+    }
+}
+
+impl Status {
+    fn among(self, devices: Builder<Device>) -> Builder<Device> {
+        let online_since = Some(Device::online_since(laravel::now().timestamp()));
+        match self {
+            Status::All => devices,
+            Status::Online => devices.filter(Device::last_seen_at.gt(online_since)),
+            Status::Offline => devices.filter(Device::last_seen_at.le(online_since) | Device::last_seen_at.is_null()),
+        }
+    }
+}
+
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     workspace: Workspace,
@@ -66,33 +98,14 @@ pub async fn index(
 ) -> laravel::Result<Response> {
     user.authorize(WorkspacePolicy::view, &workspace).await?;
 
-    let mut found = Device::query().filter(Device::workspace_id.eq(workspace.id));
-    if let Some(search) = filters.search.as_deref().map(str::trim) {
-        found = match search.parse::<Uuid>() {
-            Ok(id) => found.filter(Device::id.eq(id)),
-            Err(_) => found.filter(Device::name.contains(search)),
-        };
-    }
-    if let Some(tag) = &filters.tag {
-        found = found.filter(Device::tags.json_contains(tag));
-    }
-    let online_since = Some(Device::online_since(laravel::now().timestamp()));
-    let online = found.clone().filter(Device::last_seen_at.gt(online_since));
-    let offline = found
-        .clone()
-        .filter(Device::last_seen_at.le(online_since) | Device::last_seen_at.is_null());
+    let found = filters.found(workspace.id);
     let counts = json!({
         "all": found.clone().count().await?,
-        "online": online.clone().count().await?,
-        "offline": offline.clone().count().await?,
+        "online": Status::Online.among(found.clone()).count().await?,
+        "offline": Status::Offline.among(found).count().await?,
     });
-
-    let shown = match filters.status {
-        Status::All => found,
-        Status::Online => online,
-        Status::Offline => offline,
-    };
-    let devices = shown
+    let devices = filters
+        .shown(workspace.id)
         .order_by(Device::name.asc())
         .order_by(Device::id.asc())
         .paginate(DEVICES_PER_PAGE)
@@ -125,38 +138,9 @@ pub async fn store(
     mqtt: Section<Mqtt>,
     Valid(input): Valid<NewDevice>,
 ) -> laravel::Result<Page> {
-    let template = match input.template_id {
-        Some(template_id) => {
-            let template = Template::find(template_id)
-                .await?
-                .filter(|template| template.workspace_id == workspace.id);
-            if template.is_none() {
-                invalid!(template_id => "The selected template is invalid.");
-            }
-            template
-        }
-        None => None,
-    };
-
-    let tags = parse_tags(input.tags.as_deref())?;
-    let token = Device::generate_token();
-    let device = create!(workspace.devices() {
-        name: &input.name,
-        tags,
-        token_hash: Device::hash_token(&token),
-        template_id: template.as_ref().map(|template| template.id),
-    })
-    .await?;
-    let details = template
-        .as_ref()
-        .map(|template| format!("From the template {}", template.name));
-    if let Some(template) = template {
-        for variable in template.variables().get().await? {
-            variable.add_to(&device).await?;
-        }
-    }
-    let details = details.unwrap_or_default();
-    audit::record(&user, workspace.id, Action::DeviceAdded, &device.name, &details).await?;
+    let template = chosen_template(&workspace, input.template_id).await?;
+    let tags = parse_tags(input.tags.as_deref().unwrap_or_default())?;
+    let (device, token) = add_device(&user, &workspace, &input.name, tags, template.as_ref()).await?;
 
     page(device, true, Some(token), &mqtt).await
 }
@@ -214,48 +198,38 @@ pub async fn update(
     mut device: Device,
     Valid(input): Valid<DeviceChanges>,
 ) -> laravel::Result<Redirect> {
-    let tags = parse_tags(input.tags.as_deref())?;
-    let before = device.clone();
-    update!(device { name: input.name, tags }).await?;
-    live::device_changed(&device).await;
-
-    let tags_of = |device: &Device| or_none((!device.tags.is_empty()).then(|| device.tags.join(", ")));
-    let changes = audit::changes([
-        ("Name", before.name.clone(), device.name.clone()),
-        ("Tags", tags_of(&before), tags_of(&device)),
-    ]);
-    if !changes.is_empty() {
-        audit::record(
-            &user,
-            device.workspace_id,
-            Action::DeviceChanged,
-            &device.name,
-            &changes,
-        )
-        .await?;
-    }
+    let tags = parse_tags(input.tags.as_deref().unwrap_or_default())?;
+    change_device(&user, &mut device, input.name, tags).await?;
 
     Ok(redirect!(show, &device))
 }
 
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    mqtt: Inject<Server>,
-    device: Device,
-) -> laravel::Result<Redirect> {
+pub async fn destroy(Authenticated(user): Authenticated<User>, device: Device) -> laravel::Result<Redirect> {
     user.authorize(DevicePolicy::delete, &device).await?;
 
-    let (device_id, workspace_id, name) = (device.id, device.workspace_id, device.name.clone());
-    device.delete().await?;
-    mqtt.disconnect(device_id);
-    audit::record(&user, workspace_id, Action::DeviceRemoved, &name, "").await?;
+    let workspace_id = device.workspace_id;
+    remove_device(&user, device).await?;
 
     Ok(redirect!(index, workspace_id))
 }
 
-fn parse_tags(input: Option<&str>) -> laravel::Result<Vec<String>> {
-    match Device::parse_tags(input.unwrap_or_default()) {
+/// The tags of a form or a program, separated by commas.
+pub fn parse_tags(input: &str) -> laravel::Result<Vec<String>> {
+    match Device::parse_tags(input) {
         Ok(tags) => Ok(tags),
         Err(problem) => invalid!(tags => problem),
+    }
+}
+
+/// The template picked for a new device, which must be one of the workspace's.
+pub async fn chosen_template(workspace: &Workspace, template_id: Option<u64>) -> laravel::Result<Option<Template>> {
+    let Some(template_id) = template_id else {
+        return Ok(None);
+    };
+    let template = Template::find(template_id).await?;
+
+    match template.filter(|template| template.workspace_id == workspace.id) {
+        Some(template) => Ok(Some(template)),
+        None => invalid!(template_id => "The selected template is invalid."),
     }
 }

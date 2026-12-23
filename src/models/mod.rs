@@ -1,4 +1,5 @@
 mod alarm;
+mod api_key;
 mod audit_entry;
 mod conversation;
 mod dashboard;
@@ -14,6 +15,7 @@ mod widget;
 mod workspace;
 
 pub use alarm::{Alarm, AlarmDelivery, AlarmPolicy, Channel, DeliveryStatus};
+pub use api_key::{ApiKey, ApiKeyFactory, ApiKeyPolicy, ApiPolicy, Scope};
 pub use audit_entry::{Action, AuditEntry, Source};
 pub use conversation::{Call, CallState, Conversation, ConversationMessage, ConversationPolicy, Turn};
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};

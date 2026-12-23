@@ -3,30 +3,47 @@
 
 use laravel::model::create;
 
-use crate::models::{Action, AuditEntry, Source, User};
+use crate::models::{Action, ApiKey, AuditEntry, Source, User};
 
-/// Records what a user did on the website.
-pub async fn record(
-    user: &User,
-    workspace_id: u64,
-    action: Action,
-    subject: &str,
-    details: &str,
-) -> laravel::Result<()> {
-    record_from(Source::Web, user, workspace_id, action, subject, details).await
+/// Who did something.
+#[derive(Clone, Copy)]
+pub enum Actor<'a> {
+    /// A member, on the website.
+    Member(&'a User),
+    /// The assistant prepared it, and the member approved it.
+    Assistant(&'a User),
+    /// A program with an API key.
+    Program(&'a ApiKey),
 }
 
-pub async fn record_from(
-    source: Source,
-    user: &User,
+impl<'a> From<&'a User> for Actor<'a> {
+    fn from(user: &'a User) -> Self {
+        Actor::Member(user)
+    }
+}
+
+impl<'a> From<&'a ApiKey> for Actor<'a> {
+    fn from(key: &'a ApiKey) -> Self {
+        Actor::Program(key)
+    }
+}
+
+pub async fn record(
+    actor: impl Into<Actor<'_>>,
     workspace_id: u64,
     action: Action,
     subject: &str,
     details: &str,
 ) -> laravel::Result<()> {
+    let (source, user_id, api_key) = match actor.into() {
+        Actor::Member(user) => (Source::Web, Some(user.id), None),
+        Actor::Assistant(user) => (Source::Assistant, Some(user.id), None),
+        Actor::Program(key) => (Source::Api, None, Some(key.name.clone())),
+    };
     create!(AuditEntry {
         workspace_id,
-        user_id: Some(user.id),
+        user_id,
+        api_key,
         source,
         action,
         subject,

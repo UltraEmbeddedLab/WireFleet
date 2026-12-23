@@ -49,6 +49,8 @@ const phrases: Record<AuditAction, string> = {
     schedule_paused: 'paused the schedule of',
     schedule_resumed: 'resumed the schedule of',
     schedule_removed: 'removed the schedule of',
+    api_key_added: 'created the API key',
+    api_key_removed: 'removed the API key',
 };
 
 export default function Index({ workspace, entries, members, filters }: Props) {
@@ -102,12 +104,14 @@ export default function Index({ workspace, entries, members, filters }: Props) {
 }
 
 function Entry({ entry }: { entry: AuditEntry }) {
+    const actor = entry.source === 'api' ? `${entry.api_key} (API key)` : (entry.user_name ?? 'A former user');
+
     return (
         <li className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1 px-5 py-4 text-sm">
             <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1">
                 <p className="break-words text-zinc-600">
-                    <span className="font-medium text-zinc-900">{entry.user_name ?? 'A former user'}</span>{' '}
-                    {phrases[entry.action]} <span className="font-medium text-zinc-900">{entry.subject}</span>
+                    <span className="font-medium text-zinc-900">{actor}</span> {phrases[entry.action]}{' '}
+                    <span className="font-medium text-zinc-900">{entry.subject}</span>
                 </p>
                 {entry.details && <p className="break-words text-zinc-500">{entry.details}</p>}
                 {entry.source === 'assistant' && (

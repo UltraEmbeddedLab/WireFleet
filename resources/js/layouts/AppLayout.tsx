@@ -6,6 +6,7 @@ import {
     CopyPlus,
     Cpu,
     HardDriveDownload,
+    KeyRound,
     LayoutDashboard,
     LayoutGrid,
     LogOut,
@@ -224,6 +225,15 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                             active={url.includes('/audit')}
                                         >
                                             Audit log
+                                        </NavItem>
+                                    )}
+                                    {workspace.join?.role !== 'member' && (
+                                        <NavItem
+                                            href={`/workspaces/${workspace.id}/api-keys`}
+                                            icon={KeyRound}
+                                            active={url.includes('/api-keys')}
+                                        >
+                                            API keys
                                         </NavItem>
                                     )}
                                     {workspace.join?.role !== 'member' && (

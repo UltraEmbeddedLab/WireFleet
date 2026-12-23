@@ -233,7 +233,7 @@ export interface AlarmDelivery {
     sent_at: string | null;
 }
 
-/** What a member did. */
+/** What a member or a program did. */
 export type AuditAction =
     | 'workspace_created'
     | 'workspace_changed'
@@ -269,18 +269,38 @@ export type AuditAction =
     | 'schedule_added'
     | 'schedule_paused'
     | 'schedule_resumed'
-    | 'schedule_removed';
+    | 'schedule_removed'
+    | 'api_key_added'
+    | 'api_key_removed';
 
-/** Something a member changed, with the names things had at the time. */
+/** Something a member or a program changed, with the names things had at the time. */
 export interface AuditEntry {
     id: number;
     user_id: number | null;
     /** Missing once the account is gone. */
     user_name: string | null;
-    source: 'web' | 'assistant';
+    /** The name of the API key a program did it with. */
+    api_key: string | null;
+    source: 'web' | 'assistant' | 'api';
     action: AuditAction;
     subject: string;
     details: string | null;
+    created_at: string;
+}
+
+export type Scope = 'read' | 'control' | 'manage';
+
+/** Lets a program use the API for one workspace. */
+export interface ApiKey {
+    id: number;
+    name: string;
+    /** The key's last characters. */
+    ending: string;
+    scope: Scope;
+    /** Missing once the account is gone. */
+    created_by_name: string | null;
+    expires_at: string | null;
+    last_used_at: string | null;
     created_at: string;
 }
 

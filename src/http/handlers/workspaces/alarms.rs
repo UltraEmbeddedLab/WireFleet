@@ -1,4 +1,5 @@
 use laravel::auth::Authenticated;
+use laravel::db::Builder;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -29,6 +30,21 @@ pub struct Filters {
     device: Option<Uuid>,
 }
 
+impl Filters {
+    /// A workspace's alarms that match every filter, the latest first.
+    pub fn shown(&self, workspace_id: u64) -> Builder<Alarm> {
+        let mut alarms = Alarm::query().filter(Alarm::workspace_id.eq(workspace_id));
+        if self.show == Show::Active {
+            alarms = alarms.filter(Alarm::cleared_at.is_null());
+        }
+        if let Some(device) = self.device {
+            alarms = alarms.filter(Alarm::device_id.eq(device));
+        }
+
+        alarms.order_by(Alarm::started_at.desc()).order_by(Alarm::id.desc())
+    }
+}
+
 /// An alarm as pages list it.
 #[derive(Serialize)]
 pub struct Row {
@@ -53,17 +69,9 @@ pub async fn index(
 ) -> laravel::Result<Response> {
     user.authorize(WorkspacePolicy::view, &workspace).await?;
 
-    let mut alarms = Alarm::query().filter(Alarm::workspace_id.eq(workspace.id));
-    if filters.show == Show::Active {
-        alarms = alarms.filter(Alarm::cleared_at.is_null());
-    }
-    if let Some(device) = filters.device {
-        alarms = alarms.filter(Alarm::device_id.eq(device));
-    }
-    let alarms = alarms
+    let alarms = filters
+        .shown(workspace.id)
         .with((Alarm::device, Alarm::acknowledged_by, Alarm::deliveries))
-        .order_by(Alarm::started_at.desc())
-        .order_by(Alarm::id.desc())
         .paginate(ALARMS_PER_PAGE)
         .await?
         .appends(&filters)

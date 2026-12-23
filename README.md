@@ -67,6 +67,7 @@ mosquitto_pub -h localhost -i DEVICE_ID -u DEVICE_ID -P DEVICE_TOKEN \
 
 - [Installation and configuration](docs/installation.md)
 - [Devices, HTTP API and MQTT](docs/devices.md)
+- [API for programs](docs/api.md)
 - [MQTT over TLS and device certificates](docs/mqtt-tls.md)
 - [Firmware updates](docs/firmware-updates.md)
 - [Triggers, alarms and schedules](docs/automations.md)

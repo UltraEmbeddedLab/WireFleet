@@ -3,11 +3,10 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
+use crate::actions;
+use crate::audit::{self, Actor};
 use crate::history::{History, Period, Step, Summary};
-use crate::models::{
-    Action, Alarm, Device, DevicePolicy, Reading, Schedule, Source, Trigger, User, Variable, Workspace,
-};
-use crate::{actions, audit};
+use crate::models::{Action, Alarm, Device, DevicePolicy, Reading, Schedule, Trigger, User, Variable, Workspace};
 
 /// How many devices the assistant reads at once, so a large fleet doesn't use up its context.
 const MAX_DEVICES: usize = 25;
@@ -325,8 +324,8 @@ async fn send_command(
     let is_online = device.is_online(laravel::now().timestamp());
     let (subject, details) = (variable.name_on(&device), variable.with_unit(&value));
     actions::send_command(variable, &device, value).await?;
-    let (action, source) = (Action::CommandSent, Source::Assistant);
-    audit::record_from(source, &agent.user, agent.workspace.id, action, &subject, &details).await?;
+    let actor = Actor::Assistant(&agent.user);
+    audit::record(actor, agent.workspace.id, Action::CommandSent, &subject, &details).await?;
 
     Ok(json!({ "sent": true, "device_is_online": is_online }))
 }

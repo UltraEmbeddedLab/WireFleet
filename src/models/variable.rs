@@ -55,6 +55,18 @@ impl Variable {
         self.permission == Permission::ReadWrite
     }
 
+    /// Why the variable can't be set to a value, if it can't.
+    pub fn refusal_of(&self, value: &serde_json::Value) -> Option<String> {
+        if !self.is_writable() {
+            return Some("This variable is read only.".to_owned());
+        }
+        if !self.value_type.accepts(value) {
+            return Some(format!("Expected a {} value.", self.value_type.label()));
+        }
+
+        None
+    }
+
     /// Whether a value the device reported confirms the command it still waited for.
     pub fn is_confirmed_by(&self, reported: &serde_json::Value) -> bool {
         let Some(desired) = &self.desired_value else {

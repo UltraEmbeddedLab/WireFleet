@@ -5,13 +5,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::User;
 
-/// Something a member changed in a workspace, or a command they sent. It tells what things were
+/// Something a member or a program changed in a workspace, or a command they sent. It tells what things were
 /// called at the time, since they may be renamed or removed later.
 #[model]
 pub struct AuditEntry {
     pub id: u64,
     pub workspace_id: u64,
     pub user_id: Option<u64>,
+    /// The name of the API key a program did it with.
+    pub api_key: Option<String>,
     pub source: Source,
     pub action: Action,
     /// The name of what was changed.
@@ -26,13 +28,15 @@ pub struct AuditEntry {
     pub user: BelongsTo<Option<User>>,
 }
 
-/// Where a member did something.
+/// Where something was done.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Web,
     /// The assistant prepared it, and the member approved it.
     Assistant,
+    /// A program did it with an API key.
+    Api,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
@@ -73,4 +77,6 @@ pub enum Action {
     SchedulePaused,
     ScheduleResumed,
     ScheduleRemoved,
+    ApiKeyAdded,
+    ApiKeyRemoved,
 }

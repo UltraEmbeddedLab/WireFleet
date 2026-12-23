@@ -31,6 +31,9 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   an email address or webhook. See [docs/automations.md](docs/automations.md#alarms).
 - **Find devices:** the list of devices searches by name or ID, filters by tag and by online or
   offline, and has pages. Owners and admins give devices tags, which the assistant knows too.
+- **API for programs:** owners and admins create API keys that let programs read devices, histories
+  and alarms, send commands, or manage devices, each within one workspace. See
+  [docs/api.md](docs/api.md).
 - **Audit log:** owners and admins see who changed what in their workspace over the past year, and who
   sent which command, also through the assistant. See [docs/workspaces.md](docs/workspaces.md#audit-log).
 

@@ -1,4 +1,5 @@
 pub mod alarms;
+pub mod api;
 pub mod conversations;
 pub mod dashboard;
 pub mod dashboards;
