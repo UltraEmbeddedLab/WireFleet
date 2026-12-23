@@ -10,6 +10,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .nullable()
                 .constrained()
                 .cascade_on_delete();
+            table
+                .foreign_id("template_trigger_id")
+                .nullable()
+                .constrained()
+                .null_on_delete();
             table.string("condition");
             table.string("severity").default("warning");
             table.jsonb("threshold").nullable();
@@ -28,6 +33,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
             table.index(["device_id"]);
             table.index(["variable_id"]);
+            table.unique(["template_trigger_id", "device_id"]);
         })
         .await
 }

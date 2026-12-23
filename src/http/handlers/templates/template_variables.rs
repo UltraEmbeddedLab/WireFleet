@@ -66,7 +66,8 @@ pub async fn store(
     Ok(redirect!(workspaces::templates::index, template.workspace_id))
 }
 
-/// Removes a variable from a template. The devices made from it keep theirs, with its readings.
+/// Removes a variable from a template, with the triggers that watch it. The devices made from it keep
+/// theirs, with its readings.
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     template_variable: TemplateVariable,

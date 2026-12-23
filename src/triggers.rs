@@ -13,7 +13,7 @@ use serde_json::Value;
 use tracing::error;
 
 use crate::alarms::{self, Alert, Change};
-use crate::models::{Condition, Device, Trigger, Variable};
+use crate::models::{Condition, Device, TemplateTrigger, TemplateVariable, Trigger, Variable, with_unit};
 
 /// Since when this process watches. No device could report while WireFleet was down, so that time
 /// tells nothing about them.
@@ -184,15 +184,38 @@ pub async fn summary(trigger: &Trigger) -> laravel::Result<String> {
     Ok(title(trigger, &device, &variable, Change::Started))
 }
 
+/// What a template's trigger watches for, such as `Temperature above 30 °C for 5 minutes`.
+pub async fn summary_for_template(trigger: &TemplateTrigger) -> laravel::Result<String> {
+    if let Some(minutes) = trigger.offline_minutes {
+        return Ok(format!("offline for {}", in_minutes(minutes)));
+    }
+    let variable = TemplateVariable::find_or_fail(trigger.template_variable_id.unwrap_or_default()).await?;
+    let limit = with_unit(
+        trigger.threshold.as_ref().unwrap_or(&Value::Null),
+        variable.unit.as_deref(),
+    );
+    let condition = describe(trigger.condition, Change::Started);
+
+    Ok(format!(
+        "{} {condition} {limit}{}",
+        variable.name,
+        held(trigger.hold_minutes)
+    ))
+}
+
 fn title(trigger: &Trigger, device: &Device, variable: &Variable, change: Change) -> String {
     let condition = describe(trigger.condition, change);
     let limit = variable.with_unit(trigger.threshold.as_ref().unwrap_or(&Value::Null));
-    let held = match (change, trigger.hold_minutes) {
-        (Change::Started, Some(minutes)) => format!(" for {}", in_minutes(minutes)),
-        _ => String::new(),
+    let held = match change {
+        Change::Started => held(trigger.hold_minutes),
+        Change::Stopped => String::new(),
     };
 
     format!("{} {condition} {limit}{held}", variable.name_on(device))
+}
+
+fn held(minutes: Option<i32>) -> String {
+    minutes.map_or_else(String::new, |minutes| format!(" for {}", in_minutes(minutes)))
 }
 
 fn in_minutes(minutes: i32) -> String {

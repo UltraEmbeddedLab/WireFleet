@@ -19,6 +19,7 @@ pub mod routes;
 pub mod schedules;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
+pub mod template_triggers;
 pub mod testing;
 pub mod triggers;
 pub mod webhooks;

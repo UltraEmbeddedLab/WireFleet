@@ -36,7 +36,7 @@ curl https://wirefleet.example.com/api/v1/devices \
 | Request | Access | Does |
 | --- | --- | --- |
 | `GET /api/v1/devices` | Read | Lists devices; `?search=`, `?tag=` and `?status=online` or `offline` filter them |
-| `POST /api/v1/devices` | Manage | Adds a device with a `name`, and `tags` and a `template_id` if you like |
+| `POST /api/v1/devices` | Manage | Adds a device with a `name`, and `tags` and a `template_id` if you like, which gives it the variables and triggers of the template |
 | `GET /api/v1/devices/{id}` | Read | Shows a device with its variables and their latest values |
 | `PATCH /api/v1/devices/{id}` | Manage | Changes the `name` or the `tags` |
 | `DELETE /api/v1/devices/{id}` | Manage | Removes a device with all its readings |

@@ -39,16 +39,7 @@ impl Variable {
 
     /// A value the way people write it, with the variable's unit.
     pub fn with_unit(&self, value: &serde_json::Value) -> String {
-        let value = match value {
-            serde_json::Value::String(text) => text.clone(),
-            // Rust writes `30.0` as `30`, the way people write thresholds...
-            serde_json::Value::Number(number) if number.is_f64() => number.as_f64().unwrap_or_default().to_string(),
-            other => other.to_string(),
-        };
-        match &self.unit {
-            Some(unit) => format!("{value} {unit}"),
-            None => value,
-        }
+        with_unit(value, self.unit.as_deref())
     }
 
     pub fn is_writable(&self) -> bool {
@@ -82,6 +73,20 @@ impl Variable {
             .as_f64()
             .zip(reported.as_f64())
             .is_some_and(|(desired, reported)| desired as f32 == reported as f32)
+    }
+}
+
+/// A value the way people write it.
+pub fn with_unit(value: &serde_json::Value, unit: Option<&str>) -> String {
+    let value = match value {
+        serde_json::Value::String(text) => text.clone(),
+        // Rust writes `30.0` as `30`, the way people write thresholds...
+        serde_json::Value::Number(number) if number.is_f64() => number.as_f64().unwrap_or_default().to_string(),
+        other => other.to_string(),
+    };
+    match unit {
+        Some(unit) => format!("{value} {unit}"),
+        None => value,
     }
 }
 

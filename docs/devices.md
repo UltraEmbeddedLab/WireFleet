@@ -69,14 +69,19 @@ Plain MQTT listens on `127.0.0.1` by default. Devices on other machines connect 
 
 ## Templates
 
-A template holds the variables of a kind of device, such as a greenhouse sensor, so every board of a
-fleet gets them. Start one from a device you already set up, or add its variables yourself, then
-pick it when you add a device. Each device still gets its own ID and token.
+A template holds the variables and [triggers](automations.md#triggers) of a kind of device, such as a
+greenhouse sensor, so every board of a fleet gets them. Start one from a device you already set up, or
+add them yourself, then pick it when you add a device. Each device still gets its own ID and token.
 
 - A variable added to a template is added to every device made from it, unless the device already
   has a variable with that key.
-- A variable removed from a template, or a deleted template, leaves the devices' variables and
-  readings in place.
+- A trigger added to a template is added to every device made from it that has the variable it
+  watches, with the same type. Each device has its own, which fires and can be paused on its own.
+- Changing a template's trigger changes it on all of its devices, and removing it removes it from them,
+  which ends the alarms it raised. A trigger someone edited on a device no longer follows the template.
+- A webhook of a template's trigger has one signing secret for all of its devices.
+- A variable removed from a template, or a deleted template, leaves the devices' variables, readings
+  and triggers in place.
 
 ## Readings
 

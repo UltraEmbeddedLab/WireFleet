@@ -34,6 +34,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **API for programs:** owners and admins create API keys that let programs read devices, histories
   and alarms, send commands, or manage devices, each within one workspace. See
   [docs/api.md](docs/api.md).
+- **Triggers on templates:** a template's triggers are added to every device made from it, and changed or
+  removed on all of them at once. See [docs/devices.md](docs/devices.md#templates).
 - **Shared dashboards:** a link shows a dashboard to anyone, without an account and without controls.
   See [docs/workspaces.md](docs/workspaces.md#sharing-a-dashboard).
 - **Invitations:** adding someone without an account to a workspace emails them a link to create one

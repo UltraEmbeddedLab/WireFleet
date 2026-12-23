@@ -57,6 +57,7 @@ pub fn routes(route: &mut Router) {
         resource!(schedules::activation).single();
         resource!(workspaces::templates).shallow();
         resource!(templates::template_variables).shallow();
+        resource!(templates::template_triggers).shallow();
         resource!(dashboards::sharing).single();
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();

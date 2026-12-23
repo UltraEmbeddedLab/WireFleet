@@ -1,11 +1,14 @@
 use laravel::auth::{Access, policy};
+use laravel::crypt::Encrypted;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde_json::Value;
 
-use crate::models::{Device, Permission, User, ValueType, Variable, Workspace, WorkspaceRole};
+use super::trigger::serialize_host;
+use crate::models::{Condition, Device, Permission, Severity, User, ValueType, Variable, Workspace, WorkspaceRole};
 
-/// The variables of a kind of device, such as a greenhouse sensor, so a fleet of identical boards
-/// gets them without setting each one up.
+/// The variables and triggers of a kind of device, such as a greenhouse sensor, so a fleet of
+/// identical boards gets them without setting each one up.
 #[model]
 pub struct Template {
     pub id: u64,
@@ -18,6 +21,22 @@ pub struct Template {
     pub workspace: BelongsTo<Workspace>,
     #[has_many]
     pub variables: HasMany<TemplateVariable>,
+    #[has_many]
+    pub triggers: HasMany<TemplateTrigger>,
+}
+
+impl Template {
+    /// Locks the template for the current transaction, so a device that is just added gets each of
+    /// its triggers once.
+    pub async fn lock(&self) -> laravel::Result<()> {
+        Self::query()
+            .filter(Self::id.eq(self.id))
+            .lock_for_update()
+            .first()
+            .await?;
+
+        Ok(())
+    }
 }
 
 #[model]
@@ -54,6 +73,33 @@ impl TemplateVariable {
 
         Ok(!exists)
     }
+}
+
+/// A trigger that every device made from the template gets a copy of. See `template_triggers`.
+#[model]
+pub struct TemplateTrigger {
+    pub id: u64,
+    pub template_id: u64,
+    pub template_variable_id: Option<u64>,
+    pub condition: Condition,
+    #[default]
+    pub severity: Severity,
+    pub threshold: Option<Value>,
+    pub clear_threshold: Option<Value>,
+    pub hold_minutes: Option<i32>,
+    pub offline_minutes: Option<i32>,
+    pub email: Option<String>,
+    #[serde(rename(serialize = "webhook_host"), serialize_with = "serialize_host")]
+    pub webhook_url: Option<String>,
+    /// Signs the webhook requests of all copies, so one receiver can check a whole fleet's.
+    #[serde(skip)]
+    pub webhook_secret: Option<Encrypted<String>>,
+    pub alert_on_clear: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub template: BelongsTo<Template>,
 }
 
 pub struct TemplatePolicy;

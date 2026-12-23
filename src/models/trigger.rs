@@ -15,6 +15,8 @@ pub struct Trigger {
     pub id: u64,
     pub device_id: Uuid,
     pub variable_id: Option<u64>,
+    /// The template's trigger it follows, until someone edits this one.
+    pub template_trigger_id: Option<u64>,
     pub condition: Condition,
     #[default]
     pub severity: Severity,
@@ -141,7 +143,7 @@ impl Condition {
     }
 }
 
-fn serialize_host<S: Serializer>(url: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn serialize_host<S: Serializer>(url: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
     let host = url.as_deref().map(|url| {
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();

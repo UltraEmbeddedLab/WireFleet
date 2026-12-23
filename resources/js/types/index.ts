@@ -204,10 +204,8 @@ export type Condition = 'above' | 'below' | 'equals' | 'offline';
 
 export type Severity = 'info' | 'warning' | 'critical';
 
-export interface Trigger {
-    id: number;
-    device_id: string;
-    variable_id: number | null;
+/** What people set about a trigger, of a device or a template. */
+export interface TriggerSettings {
     condition: Condition;
     severity: Severity;
     threshold: unknown;
@@ -219,9 +217,17 @@ export interface Trigger {
     email: string | null;
     /** Only the host, since a webhook's URL often holds a secret. */
     webhook_host: string | null;
+    alert_on_clear: boolean;
+}
+
+export interface Trigger extends TriggerSettings {
+    id: number;
+    device_id: string;
+    variable_id: number | null;
+    /** The template's trigger it follows, until someone edits this one. */
+    template_trigger_id: number | null;
     /** A paused trigger neither watches nor alerts. */
     enabled: boolean;
-    alert_on_clear: boolean;
     firing: boolean;
     fired_at: string | null;
     created_at: string;
@@ -373,7 +379,14 @@ export interface TemplateVariable {
     unit: string | null;
 }
 
-/** The variables of a kind of device, which the devices made from it get. */
+/** A trigger the devices made from a template get a copy of. */
+export interface TemplateTrigger extends TriggerSettings {
+    id: number;
+    template_id: number;
+    template_variable_id: number | null;
+}
+
+/** The variables and triggers of a kind of device, which the devices made from it get. */
 export interface Template {
     id: number;
     workspace_id: number;
@@ -381,6 +394,7 @@ export interface Template {
     created_at: string;
     updated_at: string;
     variables?: TemplateVariable[];
+    triggers?: TemplateTrigger[];
 }
 
 /** A firmware image devices of a workspace update to over the air. */

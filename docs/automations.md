@@ -19,6 +19,8 @@ stopped holding in between, so a device reporting every few seconds doesn't floo
   devices get their full time to report again before anyone is told they're offline.
 - A trigger may also alert when its condition stops holding: a value back to normal, or a device
   back online. A paused trigger neither watches nor alerts; resumed, it checks its condition anew.
+- To give a whole fleet the same triggers, and to change them all at once, add them to its
+  [template](devices.md#templates).
 - Emails go to a member of the workspace, through the configured mailer (`MAIL_MAILER`); with
   `log`, alerts appear in the logs.
 - A trigger alerts about 20 alarms an hour at most, so a value that keeps crossing its threshold
