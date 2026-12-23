@@ -33,7 +33,7 @@
         "@vgpu/wgsl": "^0.6.0",
         "concurrently": "^10.1.0",
         "laravel-vite-plugin": "^3.2.1",
-        "nodemon": "3.1.11",
+        "nodemon": "3.1.14",
         "vite-plus": "1.8.0"
     },
     "overrides": {
