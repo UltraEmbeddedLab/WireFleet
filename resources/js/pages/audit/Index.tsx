@@ -47,6 +47,8 @@ const phrases: Record<AuditAction, string> = {
     dashboard_added: 'added the dashboard',
     dashboard_changed: 'changed the dashboard',
     dashboard_removed: 'removed the dashboard',
+    dashboard_shared: 'shared by link the dashboard',
+    dashboard_unshared: 'stopped sharing the dashboard',
     trigger_added: 'added the trigger',
     trigger_changed: 'changed the trigger',
     trigger_paused: 'paused the trigger',

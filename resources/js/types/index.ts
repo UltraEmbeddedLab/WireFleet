@@ -73,16 +73,20 @@ export type ValueType = 'boolean' | 'integer' | 'float' | 'string';
 
 export type Permission = 'read_only' | 'read_write';
 
-export interface Variable {
+/** A variable as anyone who has the link of a shared dashboard sees it. */
+export interface SharedVariable {
     id: number;
-    device_id: string;
-    name: string;
-    key: string;
     value_type: ValueType;
-    permission: Permission;
     unit: string | null;
     last_value: unknown;
     last_value_at: string | null;
+}
+
+export interface Variable extends SharedVariable {
+    device_id: string;
+    name: string;
+    key: string;
+    permission: Permission;
     desired_value: unknown;
     desired_value_at: string | null;
     created_at: string;
@@ -136,6 +140,16 @@ export interface Dashboard {
     created_at: string;
     updated_at: string;
     widgets_count?: number;
+}
+
+/** A widget of a shared dashboard: never a switch or an input. */
+export interface SharedWidget {
+    id: number;
+    kind: WidgetKind;
+    title: string;
+    min: number | null;
+    max: number | null;
+    variable: SharedVariable;
 }
 
 export interface Widget {
@@ -277,6 +291,8 @@ export type AuditAction =
     | 'dashboard_added'
     | 'dashboard_changed'
     | 'dashboard_removed'
+    | 'dashboard_shared'
+    | 'dashboard_unshared'
     | 'trigger_added'
     | 'trigger_changed'
     | 'trigger_paused'

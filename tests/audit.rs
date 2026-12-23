@@ -203,11 +203,19 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
         .await
         .assert_redirect_to(format!("/dashboards/{}", dashboard.id));
     delete(format!("/widgets/{}", Widget::query().sole().await?.id)).await;
+    let sharing = format!("/dashboards/{}/sharing", dashboard.id);
+    put(sharing.clone(), &[]).await;
+    put(sharing.clone(), &[]).await;
+    delete(sharing.clone()).await;
+    delete(sharing).await;
     delete(format!("/dashboards/{}", dashboard.id)).await;
     check(&[
         (Action::DashboardAdded, "Overview", ""),
         (Action::DashboardChanged, "Overview", "Added Pico 2: Pump"),
         (Action::DashboardChanged, "Overview", "Removed Pico 2: Pump"),
+        (Action::DashboardShared, "Overview", ""),
+        (Action::DashboardShared, "Overview", "With a new link"),
+        (Action::DashboardUnshared, "Overview", ""),
         (Action::DashboardRemoved, "Overview", ""),
     ])
     .await?;

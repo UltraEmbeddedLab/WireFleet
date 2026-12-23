@@ -1,5 +1,5 @@
 import { Form, Link } from '@inertiajs/react';
-import { LayoutGrid, Plus, Trash2, X } from 'lucide-react';
+import { Check, Copy, LayoutGrid, Link2, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 
 import EmptyState from '@/components/EmptyState';
@@ -8,6 +8,7 @@ import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import WidgetCard from '@/components/widgets/WidgetCard';
+import { useCopy } from '@/hooks/useCopy';
 import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
 import type { Dashboard, History, ValueType, Variable, Widget, WidgetKind, Workspace } from '@/types';
@@ -19,6 +20,8 @@ interface Props {
     history: History;
     variables: Variable[];
     canManage: boolean;
+    /** The link that shows the dashboard to anyone, for those who may stop sharing it. */
+    shareUrl: string | null;
 }
 
 const kinds: Record<WidgetKind, { label: string; supports: ValueType[]; writable?: boolean }> = {
@@ -30,7 +33,7 @@ const kinds: Record<WidgetKind, { label: string; supports: ValueType[]; writable
     input: { label: 'Input (control)', supports: ['integer', 'float', 'string'], writable: true },
 };
 
-export default function Show({ dashboard, workspace, widgets, history, variables, canManage }: Props) {
+export default function Show({ dashboard, workspace, widgets, history, variables, canManage, shareUrl }: Props) {
     const [adding, setAdding] = useState(false);
 
     const charts = widgets.some((widget) => widget.kind === 'chart');
@@ -79,13 +82,14 @@ export default function Show({ dashboard, workspace, widgets, history, variables
                     }
                 />
             ) : (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {widgets.map((widget) => (
                         <WidgetCard key={widget.id} widget={widget} history={history} canManage={canManage} />
                     ))}
                 </div>
             )}
 
+            {canManage && <Sharing dashboard={dashboard} url={shareUrl} />}
             {canManage && (
                 <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-5">
                     <div className="flex flex-col gap-0.5">
@@ -105,6 +109,59 @@ export default function Show({ dashboard, workspace, widgets, history, variables
                 </section>
             )}
         </AppLayout>
+    );
+}
+
+function Sharing({ dashboard, url }: { dashboard: Dashboard; url: string | null }) {
+    const { copied, copy } = useCopy();
+    const sharing = `/dashboards/${dashboard.id}/sharing`;
+    const button =
+        'inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-200 px-4 text-sm font-semibold transition hover:bg-zinc-50';
+
+    return (
+        <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-col gap-0.5">
+                    <h2 className="font-semibold">{url ? 'Shared with a link' : 'Share with a link'}</h2>
+                    <p className="max-w-2xl text-sm text-zinc-500">
+                        {url
+                            ? 'Anyone with this link sees the dashboard, without an account.'
+                            : 'Let anyone with the link see this dashboard, without an account.'}{' '}
+                        They see the titles, values and charts of its widgets, and can't change anything.
+                    </p>
+                </div>
+                {!url && (
+                    <Link href={sharing} method="put" as="button" preserveScroll className={button}>
+                        <Link2 className="size-4" />
+                        Create a link
+                    </Link>
+                )}
+            </div>
+            {url && (
+                <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 basis-64 truncate rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2.5 font-mono text-sm">
+                        {url}
+                    </code>
+                    <button type="button" onClick={() => copy(url)} className={button}>
+                        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+                        {copied ? 'Copied' : 'Copy'}
+                    </button>
+                    <Link
+                        href={sharing}
+                        method="put"
+                        as="button"
+                        preserveScroll
+                        onBefore={() => confirm('Create a new link? The current one stops working.')}
+                        className={button}
+                    >
+                        New link
+                    </Link>
+                    <Link href={sharing} method="delete" as="button" preserveScroll className={button}>
+                        Stop sharing
+                    </Link>
+                </div>
+            )}
+        </section>
     );
 }
 

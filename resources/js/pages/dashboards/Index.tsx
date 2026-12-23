@@ -9,10 +9,12 @@ import type { Dashboard, Workspace } from '@/types';
 interface Props {
     workspace: Workspace;
     dashboards: Dashboard[];
+    /** The IDs of the dashboards anyone with their link sees. */
+    shared: number[];
     canManage: boolean;
 }
 
-export default function Index({ workspace, dashboards, canManage }: Props) {
+export default function Index({ workspace, dashboards, shared, canManage }: Props) {
     const addDashboard = canManage && (
         <LinkButton href={`/workspaces/${workspace.id}/dashboards/create`}>
             <Plus className="size-4" />
@@ -51,6 +53,7 @@ export default function Index({ workspace, dashboards, canManage }: Props) {
                                     <span className="text-sm text-zinc-500">
                                         {dashboard.widgets_count ?? 0}{' '}
                                         {dashboard.widgets_count === 1 ? 'widget' : 'widgets'}
+                                        {shared.includes(dashboard.id) && ' · shared with a link'}
                                     </span>
                                 </div>
                                 <ChevronRight className="size-4 text-zinc-400 transition group-hover:translate-x-0.5" />

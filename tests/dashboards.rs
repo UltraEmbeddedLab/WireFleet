@@ -1,9 +1,10 @@
-use laravel::model::{create, joined};
+use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
 use app::models::{
-    Dashboard, Device, Membership, Reading, User, ValueType, Variable, Widget, WidgetKind, Workspace, WorkspaceRole,
+    Dashboard, Device, Membership, Permission, Reading, User, ValueType, Variable, Widget, WidgetKind, Workspace,
+    WorkspaceRole,
 };
 
 async fn member_of_workspace(role: WorkspaceRole) -> laravel::Result<(User, Workspace)> {
@@ -254,6 +255,103 @@ async fn owners_delete_widgets_and_dashboards(app: Application) -> laravel::Resu
         .await
         .assert_redirect_to(format!("/workspaces/{}/dashboards", workspace.id));
     app.assert_model_missing(&dashboard).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn anyone_with_the_link_sees_a_shared_dashboard(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let mut pump = variable_in(&workspace, ValueType::Boolean).await?;
+    update!(pump {
+        permission: Permission::ReadWrite,
+        last_value: Some(json!(true)),
+        desired_value: Some(json!(false)),
+    })
+    .await?;
+    let temperature = variable_in(&workspace, ValueType::Float).await?;
+    let dashboard = create!(Dashboard::factory() { workspace: &workspace, name: "Greenhouse" }).await?;
+    for (variable, kind) in [(&pump, WidgetKind::Switch), (&temperature, WidgetKind::Chart)] {
+        create!(dashboard.widgets() { variable, kind }).await?;
+    }
+    let device = Device::find_or_fail(pump.device_id).await?;
+    let page = format!("/dashboards/{}", dashboard.id);
+    let link = async || {
+        app.put(format!("{page}/sharing"))
+            .acting_as(&user)
+            .await
+            .assert_redirect_to(&page);
+        let shown = app.get(&page).acting_as(&user).await;
+
+        shown
+            .assert_inertia()
+            .prop("shareUrl")
+            .and_then(|url| url.as_str())
+            .map(str::to_owned)
+    };
+
+    app.get(&page)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("shareUrl", json!(null))
+        .equals("widgets.0.variable.device.name", device.name.as_str());
+    let first = link().await.expect("the dashboard has a link");
+    let visit = app.get(&first).await;
+    visit
+        .assert_ok()
+        .assert_header("x-robots-tag", "noindex")
+        .assert_inertia()
+        .component("dashboards/Shared")
+        .equals("name", "Greenhouse")
+        .equals("widgets.0.kind", "status")
+        .equals("widgets.0.title", pump.name.as_str())
+        .equals("widgets.0.variable.last_value", true)
+        .missing("widgets.0.variable.desired_value")
+        .missing("widgets.0.variable.device_id")
+        .missing("widgets.0.variable.key")
+        .equals("history.period", "24h");
+    for secret in [&device.name, &device.id.to_string(), &workspace.name] {
+        assert!(!visit.text().contains(secret), "visitors see {secret}");
+    }
+
+    let second = link().await.expect("the dashboard has a new link");
+    app.get(&first).await.assert_not_found();
+    app.get(&second).await.assert_ok();
+    app.delete(format!("{page}/sharing"))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(&page);
+    app.get(&second).await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_do_not_share_dashboards(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
+    let dashboard = create!(Dashboard::factory() {
+        workspace: &workspace,
+        share_token: Some("the-token".to_owned()),
+    })
+    .await?;
+    let page = format!("/dashboards/{}", dashboard.id);
+
+    app.get(&page)
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("shareUrl", json!(null))
+        .missing("dashboard.share_token");
+    app.put(format!("{page}/sharing"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+    app.delete(format!("{page}/sharing"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+    app.get("/shared/the-token").await.assert_ok();
 
     Ok(())
 }

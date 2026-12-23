@@ -9,6 +9,9 @@ pub struct Dashboard {
     pub id: u64,
     pub workspace_id: u64,
     pub name: String,
+    /// The secret in the link that shows the dashboard to anyone, while it's shared.
+    #[serde(skip)]
+    pub share_token: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

@@ -75,6 +75,8 @@ pub enum Action {
     DashboardAdded,
     DashboardChanged,
     DashboardRemoved,
+    DashboardShared,
+    DashboardUnshared,
     TriggerAdded,
     TriggerChanged,
     TriggerPaused,

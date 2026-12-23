@@ -11,6 +11,7 @@ pub mod registration;
 pub mod rollouts;
 pub mod schedules;
 pub mod session;
+pub mod shared_dashboards;
 pub mod templates;
 pub mod triggers;
 pub mod values;

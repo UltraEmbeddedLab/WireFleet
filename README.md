@@ -25,7 +25,8 @@ together, backed by PostgreSQL.
 - **Devices and variables:** sensors and actuators with per-device tokens or certificates.
 - **HTTP and MQTT:** devices report over a simple HTTP API or MQTT 3.1.1 and 5.0, with TLS and
   mutual TLS.
-- **Live dashboards:** values, charts, meters, switches and inputs that update as devices report.
+- **Live dashboards:** values, charts, meters, switches and inputs that update as devices report, and
+  a link to show a dashboard to anyone.
 - **Commands:** switch a relay from the dashboard, and the device gets it right away.
 - **Triggers and alarms:** email and signed webhook alerts when a value crosses a threshold or a
   device goes offline, sent again until they arrive, with a history of alarms to acknowledge.

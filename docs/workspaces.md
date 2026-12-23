@@ -26,6 +26,16 @@ join.
 By default everyone may register. Set `REGISTRATION_OPEN=false` to let only invited people create an
 account, see [Configuration](installation.md#configuration).
 
+## Sharing a dashboard
+
+Owners and admins can give a dashboard a link that shows it to anyone, without an account: on a
+screen in a greenhouse, or for a customer.
+
+- Visitors see the dashboard's name, and the titles, values and charts of its widgets, which refresh
+  by themselves. They don't see the names or keys of devices, unless a title contains them.
+- Switches and inputs only show their value. Nobody can send commands with the link.
+- **New link** makes the old one stop working, and **Stop sharing** removes it.
+
 ## Audit log
 
 The audit log lists who changed what, for owners and admins: devices with their tokens and

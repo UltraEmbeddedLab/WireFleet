@@ -5,7 +5,10 @@ use laravel::prelude::*;
 
 use crate::audit;
 use crate::history::{History, Period};
-use crate::models::{Action, Dashboard, DashboardPolicy, User, Widget, WidgetKind, Workspace, WorkspacePolicy};
+use crate::http::handlers::shared_dashboards;
+use crate::models::{
+    Action, Dashboard, DashboardPolicy, User, Variable, Widget, WidgetKind, Workspace, WorkspacePolicy,
+};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -18,7 +21,7 @@ pub struct NewDashboard {
 pub struct Filters {
     /// How far back the charts go.
     #[default]
-    period: Period,
+    pub period: Period,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
@@ -31,10 +34,15 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
         .get()
         .await?;
     let can_manage = user.can(WorkspacePolicy::manage, &workspace).await?;
+    let shared: Vec<u64> = dashboards
+        .iter()
+        .filter(|dashboard| dashboard.share_token.is_some())
+        .map(|dashboard| dashboard.id)
+        .collect();
 
     Ok(inertia::render(
         "dashboards/Index",
-        props! { workspace, dashboards, "canManage" => can_manage },
+        props! { workspace, dashboards, shared, "canManage" => can_manage },
     ))
 }
 
@@ -65,16 +73,16 @@ pub async fn show(
     let workspace = Workspace::find_or_fail(dashboard.workspace_id).await?;
     let widgets = dashboard
         .widgets()
-        .with(Widget::variable)
+        .with(Widget::variable.with(Variable::device))
         .order_by(Widget::id.asc())
         .get()
         .await?;
-    let charted: Vec<u64> = widgets
-        .iter()
-        .filter(|widget| widget.kind == WidgetKind::Chart)
-        .map(|widget| widget.variable_id)
-        .collect();
+    let charted = charted_variables(&widgets);
     let can_manage = user.can(DashboardPolicy::update, &dashboard).await?;
+    let share_url = match &dashboard.share_token {
+        Some(token) if can_manage => Some(route!(shared_dashboards::show, token)?),
+        _ => None,
+    };
     let variables = if can_manage {
         workspace.variables().await?
     } else {
@@ -90,8 +98,18 @@ pub async fn show(
             variables,
             history => inertia::lazy(async move || History::of(&charted, filters.period).await),
             "canManage" => can_manage,
+            "shareUrl" => share_url,
         },
     ))
+}
+
+/// The variables whose history a dashboard's charts show.
+pub fn charted_variables(widgets: &[Widget]) -> Vec<u64> {
+    widgets
+        .iter()
+        .filter(|widget| widget.kind == WidgetKind::Chart)
+        .map(|widget| widget.variable_id)
+        .collect()
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, dashboard: Dashboard) -> laravel::Result<Redirect> {

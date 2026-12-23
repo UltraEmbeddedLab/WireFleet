@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 
 import { timeTicks, valueTicks } from '@/lib/ticks';
-import type { History, HistoryStep, Variable } from '@/types';
+import type { History, HistoryStep, SharedVariable } from '@/types';
 
 interface Props {
     label: string;
-    variable: Variable;
+    variable: SharedVariable;
     history: History;
     steps: HistoryStep[];
     height?: number;
@@ -250,7 +250,7 @@ function toPoints(steps: HistoryStep[], history: History): Point[] {
 }
 
 /** The variable's latest reading, which may be newer than the history. */
-function latestOf(variable: Variable, points: Point[], to: number): { time: number; value: number } {
+function latestOf(variable: SharedVariable, points: Point[], to: number): { time: number; value: number } {
     const last = points[points.length - 1];
     if (typeof variable.last_value !== 'number' || !variable.last_value_at) {
         return { time: last.time, value: last.average };

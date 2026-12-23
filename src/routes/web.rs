@@ -6,12 +6,15 @@ use laravel::routing::resource;
 
 use crate::http::handlers::{
     alarms, conversations, dashboard, dashboards, devices, invitations, new_password, password_reset_link,
-    registration, rollouts, schedules, session, templates, triggers, variables, welcome, workspaces,
+    registration, rollouts, schedules, session, shared_dashboards, templates, triggers, variables, welcome, workspaces,
 };
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
     route.get("/join/{token}", invitations::show);
+    route
+        .get("/shared/{token}", shared_dashboards::show)
+        .middleware(Throttle::per_minute(300).bucket("shared-dashboards"));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/register", registration::create);
@@ -54,6 +57,7 @@ pub fn routes(route: &mut Router) {
         resource!(schedules::activation).single();
         resource!(workspaces::templates).shallow();
         resource!(templates::template_variables).shallow();
+        resource!(dashboards::sharing).single();
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();
         resource!(variables::history).single();

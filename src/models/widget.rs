@@ -35,6 +35,15 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
+    /// The widget that shows the same without letting anyone change it.
+    pub fn read_only(self) -> Self {
+        match self {
+            WidgetKind::Switch => WidgetKind::Status,
+            WidgetKind::Input => WidgetKind::Value,
+            kind => kind,
+        }
+    }
+
     pub fn supports(self, variable: &Variable) -> bool {
         let numeric = matches!(variable.value_type, ValueType::Integer | ValueType::Float);
         let boolean = variable.value_type == ValueType::Boolean;
