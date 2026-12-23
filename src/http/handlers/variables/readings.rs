@@ -4,15 +4,30 @@ use laravel::prelude::*;
 use laravel::stream::{self, StreamExt};
 use serde_json::Value;
 
+use crate::history::Period;
 use crate::models::{Device, DevicePolicy, Reading, User, Variable};
 
+#[laravel::query]
+pub struct Filters {
+    /// Only the readings of this period, or every reading without one.
+    period: Option<Period>,
+}
+
 /// The readings of a variable as CSV, oldest first, streamed as they're read.
-pub async fn index(Authenticated(user): Authenticated<User>, variable: Variable) -> laravel::Result<Download> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    variable: Variable,
+    Query(filters): Query<Filters>,
+) -> laravel::Result<Download> {
     let device = Device::find_or_fail(variable.device_id).await?;
     user.authorize(DevicePolicy::view, &device).await?;
 
-    let rows = Reading::query()
-        .filter(Reading::variable_id.eq(variable.id))
+    let readings = Reading::query().filter(Reading::variable_id.eq(variable.id));
+    let readings = match filters.period {
+        Some(period) => readings.filter(Reading::recorded_at.ge(period.start())),
+        None => readings,
+    };
+    let rows = readings
         .order_by(Reading::recorded_at.asc())
         .cursor()
         .map(|reading| reading.map(|reading| format!("{},{}\n", reading.recorded_at, cell(&reading.value))));

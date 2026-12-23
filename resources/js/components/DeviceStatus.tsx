@@ -1,11 +1,20 @@
+import { useEffect, useState } from 'react';
+
 const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+const REFRESH_MS = 30 * 1000;
 
 interface Props {
     lastSeenAt: string | null;
 }
 
 export default function DeviceStatus({ lastSeenAt }: Props) {
-    const online = lastSeenAt !== null && Date.now() - new Date(lastSeenAt).getTime() < ONLINE_WINDOW_MS;
+    // A device that goes silent sends nothing that would refresh the page...
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), REFRESH_MS);
+        return () => window.clearInterval(timer);
+    }, []);
+    const online = lastSeenAt !== null && now - new Date(lastSeenAt).getTime() < ONLINE_WINDOW_MS;
 
     if (online) {
         return (

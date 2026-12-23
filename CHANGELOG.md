@@ -17,8 +17,17 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   have an account by email, change roles and remove members; admins can't make or touch owners.
   Anyone can leave, and a workspace always keeps at least one owner.
 
+- **History:** every variable has a history page with its average, lowest and highest value, a
+  chart and its latest readings, over 1 hour, 24 hours, 7, 30 or 90 days. Dashboard charts choose
+  among the same periods, and the CSV export can be limited to one.
+
 ### Changed
 
+- Charts draw every reading of their period: the average, over a band from the lowest to the
+  highest value. Before, they silently showed only the newest 500 readings of the last 24 hours.
+  The line now breaks where a device sent nothing.
+- Dashboards refresh only when one of their own devices reports, charts at most every 10 seconds,
+  and not while their tab is in the background.
 - Triggers email someone only while they're still a member of the workspace, so people who
   left or were removed stop getting its alerts.
 - Logging out ends only the current device's login. Other devices where someone chose "Remember
@@ -36,6 +45,7 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   `21` for `21.0`, or `21.299999` for `21.3`.
 - Values published over MQTT that WireFleet can't store, such as while its database is down, are no
   longer acknowledged, so devices send them again instead of losing them.
+- A device's status turns to offline on an open page, even when nothing else changes.
 - A device's new token or certificate stays on the page when the device reports values meanwhile.
 - Text values with a NUL character are refused instead of causing a server error.
 

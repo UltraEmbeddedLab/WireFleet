@@ -50,6 +50,7 @@ pub fn routes(route: &mut Router) {
         resource!(templates::template_variables).shallow();
         resource!(dashboards::widgets).shallow();
         resource!(variables::desired_value).single();
+        resource!(variables::history).single();
         resource!(variables::readings);
         resource!(workspaces::members);
         resource!(workspaces::settings).single();

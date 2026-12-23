@@ -72,6 +72,14 @@ async fn members_download_the_readings_of_a_variable_as_csv(app: Application) ->
     assert!(lines[1].ends_with(",20"), "{csv}");
     assert!(lines[2].ends_with(",21.5"), "{csv}");
 
+    let last_hours = app
+        .get(format!("/variables/{}/readings?period=1h", temperature.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .text();
+    assert_eq!(last_hours.lines().count(), 1, "{last_hours}");
+
     Ok(())
 }
 

@@ -83,7 +83,10 @@ admins can limit how long it keeps them on its Settings page: 7, 30 or 90 days, 
 or forever, the default.
 
 - WireFleet deletes readings past the limit every hour. Deleted readings can't be recovered.
-- Anyone in the workspace can download a variable's readings as CSV from its device's page, oldest
-  first. The file is streamed, so even years of readings don't fill the server's memory.
+- A variable's history page, linked from its device and its dashboard widgets, shows a chart, the
+  average, lowest and highest value, and the latest readings over 1 hour to 90 days.
+- Anyone in the workspace can download a variable's readings as CSV from its device's page, or
+  those of one period from its history page, oldest first. The file is streamed, so even years of
+  readings don't fill the server's memory.
 - Text values that start like a spreadsheet formula (`=`, `+`, `-`, `@`) are exported with a
   leading `'`, so opening the file in a spreadsheet doesn't run what a device sent.

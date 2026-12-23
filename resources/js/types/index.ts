@@ -111,6 +111,34 @@ export interface Reading {
     recorded_at: string;
 }
 
+/** How far back a history goes. */
+export type Period = '1h' | '24h' | '7d' | '30d' | '90d';
+
+/** The numbers a variable reported during one step of a history. */
+export interface HistoryStep {
+    at: string;
+    average: number;
+    lowest: number;
+    highest: number;
+    readings: number;
+}
+
+export interface History {
+    period: Period;
+    from: string;
+    to: string;
+    step_seconds: number;
+    /** The steps with readings of each variable, by its ID. */
+    series: Record<string, HistoryStep[]>;
+}
+
+export interface HistorySummary {
+    average: number;
+    lowest: number;
+    highest: number;
+    readings: number;
+}
+
 export type Condition = 'above' | 'below' | 'equals' | 'offline';
 
 export interface Trigger {

@@ -4,6 +4,7 @@ pub mod config;
 mod console;
 pub mod events;
 pub mod firmware;
+pub mod history;
 pub mod http;
 pub mod listeners;
 pub mod live;

@@ -2,16 +2,16 @@ import { Link } from '@inertiajs/react';
 import { Power, Trash2 } from 'lucide-react';
 
 import { InputControl, SwitchControl } from '@/components/widgets/ControlWidgets';
-import LineChart, { formatNumber, type Point } from '@/components/widgets/LineChart';
-import type { Reading, Widget } from '@/types';
+import LineChart, { formatNumber } from '@/components/widgets/LineChart';
+import type { History, Widget } from '@/types';
 
 interface Props {
     widget: Widget;
-    readings: Reading[];
+    history: History;
     canManage: boolean;
 }
 
-export default function WidgetCard({ widget, readings, canManage }: Props) {
+export default function WidgetCard({ widget, history, canManage }: Props) {
     const { variable } = widget;
     const title = widget.title ?? variable.name;
 
@@ -21,7 +21,11 @@ export default function WidgetCard({ widget, readings, canManage }: Props) {
         >
             <header className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-col">
-                    <h3 className="truncate font-medium">{title}</h3>
+                    <h3 className="truncate font-medium">
+                        <Link href={`/variables/${variable.id}/history`} className="hover:underline">
+                            {title}
+                        </Link>
+                    </h3>
                     <span className="truncate font-mono text-xs text-zinc-400">
                         {variable.device?.name} · {variable.key}
                     </span>
@@ -46,7 +50,14 @@ export default function WidgetCard({ widget, readings, canManage }: Props) {
             {widget.kind === 'status' && <StatusBody widget={widget} />}
             {widget.kind === 'switch' && <SwitchControl variable={variable} canControl={canManage} />}
             {widget.kind === 'input' && <InputControl variable={variable} canControl={canManage} />}
-            {widget.kind === 'chart' && <LineChart label={title} unit={variable.unit} points={toPoints(readings)} />}
+            {widget.kind === 'chart' && (
+                <LineChart
+                    label={title}
+                    unit={variable.unit}
+                    history={history}
+                    steps={history.series[variable.id] ?? []}
+                />
+            )}
 
             {widget.kind !== 'chart' && (
                 <footer className="text-xs text-zinc-400">
@@ -64,7 +75,7 @@ function ValueBody({ widget }: { widget: Widget }) {
 
     return (
         <p className="flex items-baseline gap-1.5">
-            <span className="text-4xl font-semibold tracking-tight">{display(value)}</span>
+            <span className="text-4xl font-semibold tracking-tight">{displayValue(value)}</span>
             {widget.variable.unit && value !== null && (
                 <span className="text-lg text-zinc-500">{widget.variable.unit}</span>
             )}
@@ -127,17 +138,11 @@ function StatusBody({ widget }: { widget: Widget }) {
     );
 }
 
-function display(value: unknown) {
+export function displayValue(value: unknown) {
     if (value === null || value === undefined) return '—';
     if (typeof value === 'number') return formatNumber(value);
     if (typeof value === 'boolean') return value ? 'On' : 'Off';
     if (typeof value === 'string') return value;
 
     return JSON.stringify(value);
-}
-
-function toPoints(readings: Reading[]): Point[] {
-    return readings
-        .filter((reading) => typeof reading.value === 'number')
-        .map((reading) => ({ time: new Date(reading.recorded_at).getTime(), value: reading.value as number }));
 }

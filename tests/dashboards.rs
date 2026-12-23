@@ -96,7 +96,7 @@ async fn admins_create_dashboards_and_members_cannot(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn chart_widgets_get_the_last_day_of_readings(app: Application) -> laravel::Result<()> {
+async fn chart_widgets_get_the_history_of_the_chosen_period(app: Application) -> laravel::Result<()> {
     let (user, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
     let variable = variable_in(&workspace, ValueType::Float).await?;
     let dashboard = Dashboard::factory()
@@ -123,6 +123,7 @@ async fn chart_widgets_get_the_last_day_of_readings(app: Application) -> laravel
     })
     .await?;
 
+    let series = format!("history.series.{}", variable.id);
     app.get(format!("/dashboards/{}", dashboard.id))
         .acting_as(&user)
         .await
@@ -130,10 +131,19 @@ async fn chart_widgets_get_the_last_day_of_readings(app: Application) -> laravel
         .assert_inertia()
         .component("dashboards/Show")
         .has_count("widgets", 1)
+        .equals("widgets.0.id", chart.id)
         .equals("widgets.0.variable.key", variable.key.as_str())
-        .has_count(&format!("series.{}", chart.id), 1)
-        .equals(&format!("series.{}.0.value", chart.id), 21.5)
+        .equals("history.period", "24h")
+        .has_count(&series, 1)
+        .equals(&format!("{series}.0.average"), 21.5)
         .has_count("variables", 0);
+    app.get(format!("/dashboards/{}?period=7d", dashboard.id))
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("history.period", "7d")
+        .has_count(&series, 2);
 
     Ok(())
 }

@@ -1,5 +1,16 @@
 import { Form, Link, router } from '@inertiajs/react';
-import { Check, Copy, Download, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableIcon, X } from 'lucide-react';
+import {
+    ChartLine,
+    Check,
+    Copy,
+    Download,
+    KeyRound,
+    Pencil,
+    RefreshCw,
+    Trash2,
+    Variable as VariableIcon,
+    X,
+} from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
@@ -49,7 +60,7 @@ export default function Show({
             router.replace({ url, preserveState: true, preserveScroll: true });
         }
     }, [url]);
-    useLiveUpdates(workspace.id, ['device', 'variables'], device.id);
+    useLiveUpdates(workspace.id, ['device', 'variables'], { devices: [device.id] });
 
     return (
         <AppLayout
@@ -243,7 +254,12 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                             <tr key={variable.id} className="align-middle">
                                 <td className="px-5 py-3">
                                     <div className="flex flex-col">
-                                        <span className="font-medium">{variable.name}</span>
+                                        <Link
+                                            href={`/variables/${variable.id}/history`}
+                                            className="font-medium hover:underline"
+                                        >
+                                            {variable.name}
+                                        </Link>
                                         <code className="font-mono text-xs text-zinc-500">{variable.key}</code>
                                     </div>
                                 </td>
@@ -261,6 +277,14 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                     <PendingNote variable={variable} />
                                 </td>
                                 <td className="px-5 py-3 text-right whitespace-nowrap">
+                                    <Link
+                                        href={`/variables/${variable.id}/history`}
+                                        className="inline-flex rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                        aria-label={`History of ${variable.key}`}
+                                        title="History"
+                                    >
+                                        <ChartLine className="size-4" />
+                                    </Link>
                                     <a
                                         href={`/variables/${variable.id}/readings`}
                                         className="inline-flex rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"

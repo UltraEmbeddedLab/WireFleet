@@ -3,36 +3,42 @@ import { LayoutGrid, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 
 import EmptyState from '@/components/EmptyState';
+import PeriodTabs from '@/components/PeriodTabs';
 import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import WidgetCard from '@/components/widgets/WidgetCard';
 import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
-import type { Dashboard, Reading, ValueType, Variable, Widget, WidgetKind, Workspace } from '@/types';
+import type { Dashboard, History, ValueType, Variable, Widget, WidgetKind, Workspace } from '@/types';
 
 interface Props {
     dashboard: Dashboard;
     workspace: Workspace;
     widgets: Widget[];
-    series: Record<string, Reading[]>;
+    history: History;
     variables: Variable[];
     canManage: boolean;
 }
 
 const kinds: Record<WidgetKind, { label: string; supports: ValueType[]; writable?: boolean }> = {
     value: { label: 'Value', supports: ['boolean', 'integer', 'float', 'string'] },
-    chart: { label: 'Line chart (24h)', supports: ['integer', 'float'] },
+    chart: { label: 'Line chart', supports: ['integer', 'float'] },
     meter: { label: 'Meter', supports: ['integer', 'float'] },
     status: { label: 'Status (on/off)', supports: ['boolean'] },
     switch: { label: 'Switch (control)', supports: ['boolean'], writable: true },
     input: { label: 'Input (control)', supports: ['integer', 'float', 'string'], writable: true },
 };
 
-export default function Show({ dashboard, workspace, widgets, series, variables, canManage }: Props) {
+export default function Show({ dashboard, workspace, widgets, history, variables, canManage }: Props) {
     const [adding, setAdding] = useState(false);
 
-    useLiveUpdates(workspace.id, ['widgets', 'series']);
+    const charts = widgets.some((widget) => widget.kind === 'chart');
+
+    useLiveUpdates(workspace.id, ['widgets'], {
+        devices: [...new Set(widgets.map((widget) => widget.variable.device_id))],
+        slow: charts ? ['history'] : [],
+    });
 
     return (
         <AppLayout
@@ -42,17 +48,21 @@ export default function Show({ dashboard, workspace, widgets, series, variables,
                 { label: 'Dashboards', href: `/workspaces/${workspace.id}/dashboards` },
             ]}
             actions={
-                canManage &&
-                !adding && (
-                    <button
-                        type="button"
-                        onClick={() => setAdding(true)}
-                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-zinc-800"
-                    >
-                        <Plus className="size-4" />
-                        Add widget
-                    </button>
-                )
+                <>
+                    {charts && (
+                        <PeriodTabs url={`/dashboards/${dashboard.id}`} current={history.period} only={['history']} />
+                    )}
+                    {canManage && !adding && (
+                        <button
+                            type="button"
+                            onClick={() => setAdding(true)}
+                            className="inline-flex h-10 items-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-zinc-800"
+                        >
+                            <Plus className="size-4" />
+                            Add widget
+                        </button>
+                    )}
+                </>
             }
             workspaceId={workspace.id}
         >
@@ -71,12 +81,7 @@ export default function Show({ dashboard, workspace, widgets, series, variables,
             ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     {widgets.map((widget) => (
-                        <WidgetCard
-                            key={widget.id}
-                            widget={widget}
-                            readings={series[widget.id] ?? []}
-                            canManage={canManage}
-                        />
+                        <WidgetCard key={widget.id} widget={widget} history={history} canManage={canManage} />
                     ))}
                 </div>
             )}

@@ -31,7 +31,7 @@ together, backed by PostgreSQL.
   offline.
 - **Schedules:** set variables at a time of day, on the days you choose.
 - **Fleets:** device templates, and firmware updates over the air with rollback on the Pico 2 W.
-- **Your data:** readings with a retention period of your choice, and CSV export.
+- **Your data:** charts over an hour to 90 days, a retention period of your choice, and CSV export.
 
 > [!WARNING]
 > WireFleet is a **work in progress**. It works and is tested, but expect rough edges and breaking

@@ -1,21 +1,23 @@
-use std::collections::HashMap;
-
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::time::ToSpan;
 
-use crate::models::{Dashboard, DashboardPolicy, Reading, User, Widget, WidgetKind, Workspace, WorkspacePolicy};
-
-const CHART_WINDOW_HOURS: i64 = 24;
-const CHART_MAX_POINTS: u64 = 500;
+use crate::history::{History, Period};
+use crate::models::{Dashboard, DashboardPolicy, User, Widget, WidgetKind, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
 pub struct NewDashboard {
     #[validate(required, max_length(255))]
     name: String,
+}
+
+#[laravel::query]
+pub struct Filters {
+    /// How far back the charts go.
+    #[default]
+    period: Period,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
@@ -47,7 +49,11 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewDashboard>) -> l
     Ok(redirect!(show, &dashboard))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, dashboard: Dashboard) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    dashboard: Dashboard,
+    Query(filters): Query<Filters>,
+) -> laravel::Result<Page> {
     user.authorize(DashboardPolicy::view, &dashboard).await?;
 
     let workspace = Workspace::find_or_fail(dashboard.workspace_id).await?;
@@ -57,7 +63,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, dashboard: Dashboard
         .order_by(Widget::id.asc())
         .get()
         .await?;
-    let series = chart_series(&widgets).await?;
+    let charted: Vec<u64> = widgets
+        .iter()
+        .filter(|widget| widget.kind == WidgetKind::Chart)
+        .map(|widget| widget.variable_id)
+        .collect();
     let can_manage = user.can(DashboardPolicy::update, &dashboard).await?;
     let variables = if can_manage {
         workspace.variables().await?
@@ -67,7 +77,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, dashboard: Dashboard
 
     Ok(inertia::render(
         "dashboards/Show",
-        props! { dashboard, workspace, widgets, series, variables, "canManage" => can_manage },
+        props! {
+            dashboard,
+            workspace,
+            widgets,
+            variables,
+            history => inertia::lazy(async move || History::of(&charted, filters.period).await),
+            "canManage" => can_manage,
+        },
     ))
 }
 
@@ -78,23 +95,4 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, dashboard: Dashbo
     dashboard.delete().await?;
 
     Ok(redirect!(index, workspace_id))
-}
-
-async fn chart_series(widgets: &[Widget]) -> laravel::Result<HashMap<u64, Vec<Reading>>> {
-    let since = laravel::now().timestamp() - CHART_WINDOW_HOURS.hours();
-    let mut series = HashMap::new();
-
-    for widget in widgets.iter().filter(|widget| widget.kind == WidgetKind::Chart) {
-        let mut readings = Reading::query()
-            .filter(Reading::variable_id.eq(widget.variable_id) & Reading::recorded_at.gt(since))
-            .order_by(Reading::recorded_at.desc())
-            .limit(CHART_MAX_POINTS)
-            .get()
-            .await?;
-        readings.reverse();
-
-        series.insert(widget.id, readings);
-    }
-
-    Ok(series)
 }
