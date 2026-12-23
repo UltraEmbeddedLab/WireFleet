@@ -3,8 +3,9 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 
+use crate::audit::{self, or_none};
 use crate::http::handlers::workspaces;
-use crate::models::{Device, DevicePolicy, Permission, Trigger, User, ValueType, Variable};
+use crate::models::{Action, Device, DevicePolicy, Permission, Trigger, User, ValueType, Variable};
 use crate::{alarms, live};
 
 #[laravel::input]
@@ -25,8 +26,12 @@ pub struct NewVariable {
     unit: Option<String>,
 }
 
-pub async fn store(device: Device, Valid(input): Valid<NewVariable>) -> laravel::Result<Redirect> {
-    create!(device.variables() {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    device: Device,
+    Valid(input): Valid<NewVariable>,
+) -> laravel::Result<Redirect> {
+    let variable = create!(device.variables() {
         name: &input.name,
         key: &input.key,
         value_type: input.value_type,
@@ -34,6 +39,9 @@ pub async fn store(device: Device, Valid(input): Valid<NewVariable>) -> laravel:
         unit: input.unit,
     })
     .await?;
+    let details = format!("Key {}, {}", variable.key, variable.permission.label());
+    let subject = variable.name_on(&device);
+    audit::record(&user, device.workspace_id, Action::VariableAdded, &subject, &details).await?;
 
     Ok(redirect!(workspaces::devices::show, &device))
 }
@@ -59,6 +67,7 @@ pub async fn update(
     user.authorize(DevicePolicy::update, &device).await?;
 
     // A read only variable takes no commands, so one still waiting would never be applied...
+    let before = variable.clone();
     let writable = input.permission == Permission::ReadWrite;
     update!(variable {
         name: input.name,
@@ -69,6 +78,20 @@ pub async fn update(
     })
     .await?;
     live::device_changed(&device).await;
+
+    let changes = audit::changes([
+        ("Name", before.name, variable.name.clone()),
+        (
+            "Access",
+            before.permission.label().to_owned(),
+            variable.permission.label().to_owned(),
+        ),
+        ("Unit", or_none(before.unit), or_none(variable.unit.as_ref())),
+    ]);
+    if !changes.is_empty() {
+        let subject = variable.name_on(&device);
+        audit::record(&user, device.workspace_id, Action::VariableChanged, &subject, &changes).await?;
+    }
 
     Ok(redirect!(workspaces::devices::show, &device))
 }
@@ -82,6 +105,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, variable: Variabl
         .filter(Trigger::variable_id.eq(variable.id))
         .get()
         .await?;
+    let subject = variable.name_on(&device);
     db::transaction(async |_| {
         alarms::end(triggers.iter().map(|trigger| trigger.id).collect()).await?;
         variable.delete().await?;
@@ -89,6 +113,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, variable: Variabl
     })
     .await?;
     live::device_changed(&device).await;
+    audit::record(&user, device.workspace_id, Action::VariableRemoved, &subject, "").await?;
 
     Ok(redirect!(workspaces::devices::show, &device))
 }

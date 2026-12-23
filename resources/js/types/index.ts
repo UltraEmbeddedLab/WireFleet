@@ -232,6 +232,56 @@ export interface AlarmDelivery {
 }
 
 /** One page of a longer list. */
+export type AuditAction =
+    | 'workspace_created'
+    | 'workspace_changed'
+    | 'member_added'
+    | 'member_changed'
+    | 'member_removed'
+    | 'member_left'
+    | 'device_added'
+    | 'device_renamed'
+    | 'device_removed'
+    | 'token_replaced'
+    | 'certificate_issued'
+    | 'certificate_removed'
+    | 'update_requested'
+    | 'update_canceled'
+    | 'variable_added'
+    | 'variable_changed'
+    | 'variable_removed'
+    | 'command_sent'
+    | 'template_added'
+    | 'template_changed'
+    | 'template_removed'
+    | 'firmware_added'
+    | 'firmware_removed'
+    | 'dashboard_added'
+    | 'dashboard_changed'
+    | 'dashboard_removed'
+    | 'trigger_added'
+    | 'trigger_changed'
+    | 'trigger_paused'
+    | 'trigger_resumed'
+    | 'trigger_removed'
+    | 'schedule_added'
+    | 'schedule_paused'
+    | 'schedule_resumed'
+    | 'schedule_removed';
+
+/** Something a member changed, with the names things had at the time. */
+export interface AuditEntry {
+    id: number;
+    user_id: number | null;
+    /** Missing once the account is gone. */
+    user_name: string | null;
+    source: 'web' | 'assistant';
+    action: AuditAction;
+    subject: string;
+    details: string | null;
+    created_at: string;
+}
+
 export interface Paginated<T> {
     data: T[];
     from: number | null;

@@ -2,8 +2,9 @@ use laravel::auth::Authenticated;
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::audit;
 use crate::http::handlers::workspaces;
-use crate::models::{Device, Permission, Template, TemplatePolicy, TemplateVariable, User, ValueType};
+use crate::models::{Action, Device, Permission, Template, TemplatePolicy, TemplateVariable, User, ValueType};
 
 #[laravel::input]
 #[validate(authorize(TemplatePolicy::update, route("template")))]
@@ -24,7 +25,11 @@ pub struct NewTemplateVariable {
 }
 
 /// Adds a variable to a template, and to every device made from it that lacks the key.
-pub async fn store(template: Template, Valid(input): Valid<NewTemplateVariable>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    template: Template,
+    Valid(input): Valid<NewTemplateVariable>,
+) -> laravel::Result<Redirect> {
     let variable = create!(template.variables() {
         name: &input.name,
         key: &input.key,
@@ -41,6 +46,19 @@ pub async fn store(template: Template, Valid(input): Valid<NewTemplateVariable>)
     for device in &devices {
         variable.add_to(device).await?;
     }
+    let details = format!(
+        "Added the variable {}, also to its {} devices",
+        variable.name,
+        devices.len()
+    );
+    audit::record(
+        &user,
+        template.workspace_id,
+        Action::TemplateChanged,
+        &template.name,
+        &details,
+    )
+    .await?;
 
     Ok(redirect!(workspaces::templates::index, template.workspace_id))
 }
@@ -53,7 +71,16 @@ pub async fn destroy(
     let template = Template::find_or_fail(template_variable.template_id).await?;
     user.authorize(TemplatePolicy::update, &template).await?;
 
+    let details = format!("Removed the variable {}", template_variable.name);
     template_variable.delete().await?;
+    audit::record(
+        &user,
+        template.workspace_id,
+        Action::TemplateChanged,
+        &template.name,
+        &details,
+    )
+    .await?;
 
     Ok(redirect!(workspaces::templates::index, template.workspace_id))
 }

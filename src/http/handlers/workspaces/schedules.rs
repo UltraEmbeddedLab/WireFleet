@@ -5,7 +5,8 @@ use laravel::prelude::*;
 use laravel::time::civil;
 use laravel::validation::InvalidInput;
 
-use crate::models::{Device, DevicePolicy, Schedule, User, Variable, Workspace, WorkspacePolicy};
+use crate::audit;
+use crate::models::{Action, Device, DevicePolicy, Schedule, User, Variable, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -42,7 +43,11 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
     ))
 }
 
-pub async fn store(workspace: Workspace, Valid(input): Valid<NewSchedule>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    workspace: Workspace,
+    Valid(input): Valid<NewSchedule>,
+) -> laravel::Result<Redirect> {
     let mut errors = InvalidInput::new();
 
     let Some((variable, device)) = workspace.variable(input.variable_id).await? else {
@@ -74,7 +79,7 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewSchedule>) -> la
     }
 
     let days = input.days.iter().fold(0, |days, day| days | 1 << (day - 1));
-    create!(Schedule {
+    let schedule = create!(Schedule {
         variable_id: variable.id,
         value,
         at,
@@ -83,6 +88,7 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewSchedule>) -> la
         enabled: true,
     })
     .await?;
+    record(&user, Action::ScheduleAdded, &schedule).await?;
 
     Ok(redirect!(index, device.workspace_id))
 }
@@ -91,9 +97,24 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, schedule: Schedul
     let device = device_of(&schedule).await?;
     user.authorize(DevicePolicy::update, &device).await?;
 
+    record(&user, Action::ScheduleRemoved, &schedule).await?;
     schedule.delete().await?;
 
     Ok(redirect!(index, device.workspace_id))
+}
+
+/// Records what a user did with a schedule in the audit log.
+pub async fn record(user: &User, action: Action, schedule: &Schedule) -> laravel::Result<()> {
+    let variable = Variable::find_or_fail(schedule.variable_id).await?;
+    let device = Device::find_or_fail(variable.device_id).await?;
+    let details = format!(
+        "{} at {} ({})",
+        variable.with_unit(&schedule.value),
+        schedule.at.strftime("%H:%M"),
+        schedule.timezone
+    );
+
+    audit::record(user, device.workspace_id, action, &variable.name_on(&device), &details).await
 }
 
 pub async fn device_of(schedule: &Schedule) -> laravel::Result<Device> {

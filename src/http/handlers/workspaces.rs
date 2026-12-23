@@ -1,4 +1,5 @@
 pub mod alarms;
+pub mod audit;
 pub mod conversations;
 pub mod dashboards;
 pub mod devices;
@@ -17,7 +18,7 @@ use laravel::validation::invalid;
 
 use crate::actions::{create_workspace, delete_workspace};
 use crate::http::handlers::dashboard;
-use crate::models::{User, Workspace, WorkspacePolicy};
+use crate::models::{Action, User, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -43,6 +44,7 @@ pub async fn store(
     Valid(input): Valid<NewWorkspace>,
 ) -> laravel::Result<Redirect> {
     let workspace = create_workspace(&user, &input.name).await?;
+    crate::audit::record(&user, workspace.id, Action::WorkspaceCreated, &workspace.name, "").await?;
 
     inertia::flash("toast", format!("{} is ready.", workspace.name))?;
 

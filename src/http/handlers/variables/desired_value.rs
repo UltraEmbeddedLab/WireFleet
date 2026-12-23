@@ -3,7 +3,8 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::actions::send_command;
-use crate::models::{Device, DevicePolicy, User, Variable};
+use crate::audit;
+use crate::models::{Action, Device, DevicePolicy, User, Variable};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -26,7 +27,9 @@ pub async fn update(
         invalid!(value => format!("Expected a {} value.", variable.value_type.label()));
     }
 
+    let (subject, details) = (variable.name_on(&device), variable.with_unit(&input.value));
     send_command(variable, &device, input.value).await?;
+    audit::record(&user, device.workspace_id, Action::CommandSent, &subject, &details).await?;
 
     Ok(Redirect::back())
 }

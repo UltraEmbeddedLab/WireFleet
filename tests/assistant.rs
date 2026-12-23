@@ -10,8 +10,8 @@ use serde_json::Value;
 use app::ai::agents::FleetAssistant;
 use app::ai::replies::{self, Input};
 use app::models::{
-    Alarm, CallState, Conversation, ConversationMessage, Device, Membership, Permission, Reading, Trigger, User,
-    ValueType, Variable, Workspace, WorkspaceRole,
+    Action, Alarm, AuditEntry, CallState, Conversation, ConversationMessage, Device, Membership, Permission, Reading,
+    Source, Trigger, User, ValueType, Variable, Workspace, WorkspaceRole,
 };
 
 struct Setup {
@@ -327,6 +327,11 @@ async fn leaving_the_page_never_hides_that_a_command_was_sent(app: Application) 
     assert_eq!(relay.desired_value, Some(json!(true)));
     let turns = conversation.turns(&setup.workspace).await?;
     assert_eq!(turns[1].calls[0].state, CallState::Done);
+    let entry = AuditEntry::query().sole().await?;
+    assert_eq!(
+        (entry.action, entry.source, entry.user_id),
+        (Action::CommandSent, Source::Assistant, Some(setup.user.id))
+    );
 
     Ok(())
 }

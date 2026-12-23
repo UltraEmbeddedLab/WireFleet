@@ -3,8 +3,9 @@ use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
+use crate::audit;
 use crate::http::handlers::workspaces;
-use crate::models::{Dashboard, DashboardPolicy, Device, User, Variable, Widget, WidgetKind};
+use crate::models::{Action, Dashboard, DashboardPolicy, Device, User, Variable, Widget, WidgetKind};
 
 #[laravel::input]
 #[validate(authorize(DashboardPolicy::update, route("dashboard")))]
@@ -18,7 +19,11 @@ pub struct NewWidget {
     max: Option<f64>,
 }
 
-pub async fn store(dashboard: Dashboard, Valid(input): Valid<NewWidget>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    dashboard: Dashboard,
+    Valid(input): Valid<NewWidget>,
+) -> laravel::Result<Redirect> {
     let variable = Variable::find_or_fail(input.variable_id).await?;
     let device = Device::find_or_fail(variable.device_id).await?;
 
@@ -51,6 +56,15 @@ pub async fn store(dashboard: Dashboard, Valid(input): Valid<NewWidget>) -> lara
         max: input.max,
     })
     .await?;
+    let details = format!("Added {}", variable.name_on(&device));
+    audit::record(
+        &user,
+        dashboard.workspace_id,
+        Action::DashboardChanged,
+        &dashboard.name,
+        &details,
+    )
+    .await?;
 
     Ok(redirect!(workspaces::dashboards::show, &dashboard))
 }
@@ -59,7 +73,18 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, widget: Widget) -
     let dashboard = Dashboard::find_or_fail(widget.dashboard_id).await?;
     user.authorize(DashboardPolicy::update, &dashboard).await?;
 
+    let variable = Variable::find_or_fail(widget.variable_id).await?;
+    let device = Device::find_or_fail(variable.device_id).await?;
+    let details = format!("Removed {}", variable.name_on(&device));
     widget.delete().await?;
+    audit::record(
+        &user,
+        dashboard.workspace_id,
+        Action::DashboardChanged,
+        &dashboard.name,
+        &details,
+    )
+    .await?;
 
     Ok(redirect!(workspaces::dashboards::show, &dashboard))
 }

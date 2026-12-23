@@ -165,21 +165,34 @@ async fn record_value(
     value: &Value,
     holds: bool,
 ) -> laravel::Result<()> {
-    alarms::record(trigger, device, holds, |change| {
-        let condition = describe(trigger.condition, change);
-        let threshold = trigger.threshold.as_ref().unwrap_or(&Value::Null);
-        let limit = with_unit(threshold, variable);
-        let held = match (change, trigger.hold_minutes) {
-            (Change::Started, Some(minutes)) => format!(" for {}", in_minutes(minutes)),
-            _ => String::new(),
-        };
-        Alert {
-            title: format!("{}: {} {condition} {limit}{held}", device.name, variable.name),
-            details: format!("{} reported {}.", variable.name, with_unit(value, variable)),
-            reported: Some((variable, value)),
-        }
+    alarms::record(trigger, device, holds, |change| Alert {
+        title: title(trigger, device, variable, change),
+        details: format!("{} reported {}.", variable.name, variable.with_unit(value)),
+        reported: Some((variable, value)),
     })
     .await
+}
+
+/// What a trigger watches for, such as `Greenhouse: Temperature above 30 °C for 5 minutes`.
+pub async fn summary(trigger: &Trigger) -> laravel::Result<String> {
+    let device = Device::find_or_fail(trigger.device_id).await?;
+    if let Some(minutes) = trigger.offline_minutes {
+        return Ok(format!("{} offline for {}", device.name, in_minutes(minutes)));
+    }
+    let variable = Variable::find_or_fail(trigger.variable_id.unwrap_or_default()).await?;
+
+    Ok(title(trigger, &device, &variable, Change::Started))
+}
+
+fn title(trigger: &Trigger, device: &Device, variable: &Variable, change: Change) -> String {
+    let condition = describe(trigger.condition, change);
+    let limit = variable.with_unit(trigger.threshold.as_ref().unwrap_or(&Value::Null));
+    let held = match (change, trigger.hold_minutes) {
+        (Change::Started, Some(minutes)) => format!(" for {}", in_minutes(minutes)),
+        _ => String::new(),
+    };
+
+    format!("{} {condition} {limit}{held}", variable.name_on(device))
 }
 
 fn in_minutes(minutes: i32) -> String {
@@ -198,18 +211,5 @@ fn describe(condition: Condition, change: Change) -> &'static str {
         (Condition::Equals, Change::Started) => "is",
         (Condition::Equals, Change::Stopped) => "is no longer",
         (Condition::Offline, _) => "offline",
-    }
-}
-
-fn with_unit(value: &Value, variable: &Variable) -> String {
-    let value = match value {
-        Value::String(text) => text.clone(),
-        // Rust writes `30.0` as `30`, the way people write thresholds...
-        Value::Number(number) if number.is_f64() => number.as_f64().unwrap_or_default().to_string(),
-        other => other.to_string(),
-    };
-    match &variable.unit {
-        Some(unit) => format!("{value} {unit}"),
-        None => value,
     }
 }

@@ -11,6 +11,7 @@ import {
     LogOut,
     Menu,
     Plus,
+    ScrollText,
     Settings,
     Siren,
     Sparkles,
@@ -216,6 +217,15 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                     >
                                         Members
                                     </NavItem>
+                                    {workspace.join?.role !== 'member' && (
+                                        <NavItem
+                                            href={`/workspaces/${workspace.id}/audit`}
+                                            icon={ScrollText}
+                                            active={url.includes('/audit')}
+                                        >
+                                            Audit log
+                                        </NavItem>
+                                    )}
                                     {workspace.join?.role !== 'member' && (
                                         <NavItem
                                             href={`/workspaces/${workspace.id}/settings`}

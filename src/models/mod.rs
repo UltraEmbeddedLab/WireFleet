@@ -1,4 +1,5 @@
 mod alarm;
+mod audit_entry;
 mod conversation;
 mod dashboard;
 mod device;
@@ -13,6 +14,7 @@ mod widget;
 mod workspace;
 
 pub use alarm::{Alarm, AlarmDelivery, AlarmPolicy, Channel, DeliveryStatus};
+pub use audit_entry::{Action, AuditEntry, Source};
 pub use conversation::{Call, CallState, Conversation, ConversationMessage, ConversationPolicy, Turn};
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};
 pub use device::{Device, DeviceFactory, DevicePolicy};

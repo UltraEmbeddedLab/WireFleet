@@ -97,6 +97,14 @@ pub enum WorkspaceRole {
 }
 
 impl WorkspaceRole {
+    pub fn label(self) -> &'static str {
+        match self {
+            WorkspaceRole::Owner => "owner",
+            WorkspaceRole::Admin => "admin",
+            WorkspaceRole::Member => "member",
+        }
+    }
+
     pub fn can_manage(self) -> bool {
         matches!(self, WorkspaceRole::Owner | WorkspaceRole::Admin)
     }

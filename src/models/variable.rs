@@ -32,6 +32,25 @@ pub struct Variable {
 impl Variable {
     pub const MAX_STRING_LENGTH: usize = 1024;
 
+    /// The variable's name with its device's, such as `Greenhouse: Temperature`.
+    pub fn name_on(&self, device: &Device) -> String {
+        format!("{}: {}", device.name, self.name)
+    }
+
+    /// A value the way people write it, with the variable's unit.
+    pub fn with_unit(&self, value: &serde_json::Value) -> String {
+        let value = match value {
+            serde_json::Value::String(text) => text.clone(),
+            // Rust writes `30.0` as `30`, the way people write thresholds...
+            serde_json::Value::Number(number) if number.is_f64() => number.as_f64().unwrap_or_default().to_string(),
+            other => other.to_string(),
+        };
+        match &self.unit {
+            Some(unit) => format!("{value} {unit}"),
+            None => value,
+        }
+    }
+
     pub fn is_writable(&self) -> bool {
         self.permission == Permission::ReadWrite
     }
@@ -113,6 +132,15 @@ impl ValueType {
 pub enum Permission {
     ReadOnly,
     ReadWrite,
+}
+
+impl Permission {
+    pub fn label(self) -> &'static str {
+        match self {
+            Permission::ReadOnly => "read only",
+            Permission::ReadWrite => "read & write",
+        }
+    }
 }
 
 #[factory(Variable)]

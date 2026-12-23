@@ -7,8 +7,9 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
 
+use crate::audit;
 use crate::http::handlers::dashboard;
-use crate::models::{Member, MemberPolicy, Membership, User, Workspace, WorkspacePolicy, WorkspaceRole};
+use crate::models::{Action, Member, MemberPolicy, Membership, User, Workspace, WorkspacePolicy, WorkspaceRole};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -86,6 +87,8 @@ pub async fn store(
         .members()
         .attach((&newcomer, joined!(Membership { role: input.role })))
         .await?;
+    let details = format!("{}, as {}", newcomer.email, input.role.label());
+    audit::record(&user, workspace.id, Action::MemberAdded, &newcomer.name, &details).await?;
 
     inertia::flash("toast", format!("{} joined {}.", newcomer.name, workspace.name))?;
 
@@ -106,6 +109,11 @@ pub async fn update(
         .members()
         .update_join_row(&member.model, joined!(Membership { role: input.role }))
         .await?;
+    let (old, new) = (member.join.role.label().to_owned(), input.role.label().to_owned());
+    let changes = audit::changes([("Role", old, new)]);
+    if !changes.is_empty() {
+        audit::record(&user, workspace.id, Action::MemberChanged, &member.name, &changes).await?;
+    }
 
     Ok(redirect!(index, workspace.id))
 }
@@ -119,6 +127,11 @@ pub async fn destroy(
     user.authorize(MemberPolicy::delete, (&workspace, &member)).await?;
 
     workspace.members().detach(&member.model).await?;
+    let action = match member.id == user.id {
+        true => Action::MemberLeft,
+        false => Action::MemberRemoved,
+    };
+    audit::record(&user, workspace.id, action, &member.name, &member.email).await?;
 
     if member.id == user.id {
         inertia::flash("toast", format!("You left {}.", workspace.name))?;

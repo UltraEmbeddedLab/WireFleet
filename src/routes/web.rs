@@ -57,6 +57,7 @@ pub fn routes(route: &mut Router) {
         resource!(variables::readings);
         resource!(workspaces::members);
         resource!(workspaces::settings).single();
+        resource!(workspaces::audit);
         resource!(workspaces::conversations).shallow();
         // Every message costs money at the AI provider...
         route

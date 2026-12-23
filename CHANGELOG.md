@@ -29,6 +29,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   until their condition held for some minutes, and may keep an alarm until the value is clearly back
   to normal, so values around a limit don't raise one alarm after another. A trigger no longer needs
   an email address or webhook. See [docs/automations.md](docs/automations.md#alarms).
+- **Audit log:** owners and admins see who changed what in their workspace over the past year, and who
+  sent which command, also through the assistant. See [docs/workspaces.md](docs/workspaces.md#audit-log).
 
 ### Changed
 

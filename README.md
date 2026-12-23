@@ -33,6 +33,7 @@ together, backed by PostgreSQL.
 - **Fleets:** device templates, and firmware updates over the air with rollback on the Pico 2 W.
 - **Assistant:** ask about your devices in plain language, with the AI provider of your choice or a
   local model; commands it prepares wait for your approval.
+- **Teams:** workspaces with owners, admins and members, and an audit log of who changed what.
 - **Your data:** charts over an hour to 90 days, a retention period of your choice, and CSV export.
 
 > [!WARNING]
@@ -69,6 +70,8 @@ mosquitto_pub -h localhost -i DEVICE_ID -u DEVICE_ID -P DEVICE_TOKEN \
 - [MQTT over TLS and device certificates](docs/mqtt-tls.md)
 - [Firmware updates](docs/firmware-updates.md)
 - [Triggers, alarms and schedules](docs/automations.md)
+- [Workspaces, members and the audit log](docs/workspaces.md)
+- [The assistant](docs/assistant.md)
 - [The `wirefleet-mqtt` crate](crates/mqtt/README.md), a broker and client you can use on its own
 
 WireFleet is built with [Laravel for Rust](https://laravel.com/rust/docs), Inertia, React and

@@ -9,8 +9,9 @@ use laravel::str::Uuid;
 use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::Value;
 
-use crate::models::{Condition, Device, Severity, Trigger, User, Workspace, WorkspacePolicy};
-use crate::{alarms, live};
+use crate::audit::{self, or_none};
+use crate::models::{Action, Condition, Device, Severity, Trigger, User, Workspace, WorkspacePolicy};
+use crate::{alarms, live, triggers};
 
 /// A new trigger, or the changes to one. On a change, a blank webhook URL keeps the current
 /// webhook, and `remove_webhook` drops it.
@@ -96,12 +97,16 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
     ))
 }
 
-pub async fn store(workspace: Workspace, Valid(input): Valid<TriggerInput>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    workspace: Workspace,
+    Valid(input): Valid<TriggerInput>,
+) -> laravel::Result<Redirect> {
     let watched = watched(&workspace, &input).await?;
     let webhook_url = input.webhook_url.filter(|url| !url.is_empty());
     member_email(&workspace, input.email.as_deref()).await?;
 
-    create!(Trigger {
+    let trigger = create!(Trigger {
         device_id: watched.device_id,
         variable_id: watched.variable_id,
         condition: input.condition,
@@ -118,11 +123,17 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<TriggerInput>) -> l
         firing: false,
     })
     .await?;
+    let subject = triggers::summary(&trigger).await?;
+    audit::record(&user, workspace.id, Action::TriggerAdded, &subject, "").await?;
 
     Ok(redirect!(index, workspace.id))
 }
 
-pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut trigger: Trigger,
+    Valid(input): Valid<TriggerInput>,
+) -> laravel::Result<Redirect> {
     let workspace = workspace_of(&trigger).await?;
     let watched = watched(&workspace, &input).await?;
     let (webhook_url, webhook_secret) = match input.webhook_url.filter(|url| !url.is_empty()) {
@@ -132,7 +143,7 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
     };
     member_email(&workspace, input.email.as_deref()).await?;
 
-    let watched_before = trigger.device_id;
+    let (before, summary_before) = (trigger.clone(), triggers::summary(&trigger).await?);
     // The condition may hold already; the next report or check tells, and alerts if it does...
     db::transaction(async |_| {
         alarms::end(vec![trigger.id]).await?;
@@ -155,7 +166,11 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
         Ok(())
     })
     .await?;
-    live::announce(workspace.id, watched_before).await;
+    live::announce(workspace.id, before.device_id).await;
+
+    let summary = triggers::summary(&trigger).await?;
+    let changes = changes(&before, &trigger, [summary_before, summary.clone()]);
+    audit::record(&user, workspace.id, Action::TriggerChanged, &summary, &changes).await?;
 
     Ok(redirect!(index, workspace.id))
 }
@@ -164,7 +179,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, trigger: Trigger)
     let workspace = workspace_of(&trigger).await?;
     user.authorize(WorkspacePolicy::manage, &workspace).await?;
 
-    let device_id = trigger.device_id;
+    let (device_id, summary) = (trigger.device_id, triggers::summary(&trigger).await?);
     db::transaction(async |_| {
         alarms::end(vec![trigger.id]).await?;
         trigger.delete().await?;
@@ -172,8 +187,45 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, trigger: Trigger)
     })
     .await?;
     live::announce(workspace.id, device_id).await;
+    audit::record(&user, workspace.id, Action::TriggerRemoved, &summary, "").await?;
 
     Ok(redirect!(index, workspace.id))
+}
+
+/// What an edit changed about a trigger. A webhook's URL often holds a secret, so it tells only
+/// that there is another one.
+fn changes(old: &Trigger, new: &Trigger, [old_summary, new_summary]: [String; 2]) -> String {
+    let yes_or_no = |yes: bool| if yes { "yes" } else { "no" }.to_owned();
+    let new_webhook = match (&old.webhook_url, &new.webhook_url) {
+        (Some(old), Some(new)) if old != new => "another",
+        (_, Some(_)) => "set",
+        (_, None) => "none",
+    };
+
+    audit::changes([
+        ("Condition", old_summary, new_summary),
+        (
+            "Back to normal at",
+            or_none(old.clear_threshold.as_ref()),
+            or_none(new.clear_threshold.as_ref()),
+        ),
+        (
+            "Severity",
+            old.severity.label().to_owned(),
+            new.severity.label().to_owned(),
+        ),
+        ("Email", or_none(old.email.as_ref()), or_none(new.email.as_ref())),
+        (
+            "Webhook",
+            or_none(old.webhook_url.as_ref().map(|_| "set")),
+            new_webhook.to_owned(),
+        ),
+        (
+            "Alerts when cleared",
+            yes_or_no(old.alert_on_clear),
+            yes_or_no(new.alert_on_clear),
+        ),
+    ])
 }
 
 pub async fn workspace_of(trigger: &Trigger) -> laravel::Result<Workspace> {

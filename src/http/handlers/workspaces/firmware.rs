@@ -7,7 +7,8 @@ use laravel::storage;
 use laravel::validation::invalid;
 use sha2::{Digest, Sha256};
 
-use crate::models::{Device, Firmware, FirmwarePolicy, User, Workspace, WorkspacePolicy};
+use crate::audit;
+use crate::models::{Action, Device, Firmware, FirmwarePolicy, User, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -42,7 +43,11 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
     ))
 }
 
-pub async fn store(workspace: Workspace, Valid(input): Valid<NewFirmware>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    workspace: Workspace,
+    Valid(input): Valid<NewFirmware>,
+) -> laravel::Result<Redirect> {
     let image = input.image.bytes().await?;
     if !Firmware::is_image(&image) {
         invalid!(image => "This isn't an RP2350 firmware image: upload the .bin file of a firmware build.");
@@ -55,6 +60,8 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewFirmware>) -> la
     })
     .await?;
     storage::put(&firmware.path(), image).await?;
+    let details = format!("SHA-256 {}", firmware.sha256);
+    audit::record(&user, workspace.id, Action::FirmwareAdded, &firmware.version, &details).await?;
 
     Ok(redirect!(index, workspace.id))
 }
@@ -64,7 +71,9 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, firmware: Firmwar
     user.authorize(FirmwarePolicy::delete, &firmware).await?;
 
     let (workspace_id, path, sha256) = (firmware.workspace_id, firmware.path(), firmware.sha256.clone());
+    let version = firmware.version.clone();
     firmware.delete().await?;
+    audit::record(&user, workspace_id, Action::FirmwareRemoved, &version, "").await?;
     if Firmware::query().filter(Firmware::sha256.eq(sha256)).count().await? == 0 {
         storage::delete(&path).await?;
     }

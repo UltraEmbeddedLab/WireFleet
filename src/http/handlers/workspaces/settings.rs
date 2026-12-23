@@ -4,9 +4,9 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::ai;
-use crate::models::{User, Workspace, WorkspacePolicy};
+use crate::models::{Action, User, Workspace, WorkspacePolicy};
 use crate::retention::RETENTION_DAYS;
+use crate::{ai, audit};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -37,7 +37,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, mut workspace: Works
     ))
 }
 
-pub async fn update(mut workspace: Workspace, Valid(input): Valid<WorkspaceSettings>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut workspace: Workspace,
+    Valid(input): Valid<WorkspaceSettings>,
+) -> laravel::Result<Redirect> {
     if input.retention_days.is_some_and(|days| !RETENTION_DAYS.contains(&days)) {
         invalid!(retention_days => "Choose one of the offered periods.");
     }
@@ -47,12 +51,32 @@ pub async fn update(mut workspace: Workspace, Valid(input): Valid<WorkspaceSetti
         invalid!(assistant_enabled => "This server has no AI provider yet.");
     }
 
+    let before = workspace.clone();
     update!(workspace {
         name: input.name,
         retention_days: input.retention_days,
         assistant_enabled,
     })
     .await?;
+
+    let kept = |days: Option<i32>| days.map_or_else(|| "forever".to_owned(), |days| format!("{days} days"));
+    let allowed = |enabled: bool| if enabled { "on" } else { "off" }.to_owned();
+    let changes = audit::changes([
+        ("Name", before.name, workspace.name.clone()),
+        (
+            "Readings kept",
+            kept(before.retention_days),
+            kept(workspace.retention_days),
+        ),
+        (
+            "Assistant",
+            allowed(before.assistant_enabled),
+            allowed(workspace.assistant_enabled),
+        ),
+    ]);
+    if !changes.is_empty() {
+        audit::record(&user, workspace.id, Action::WorkspaceChanged, &workspace.name, &changes).await?;
+    }
 
     Ok(redirect!(show, workspace.id))
 }

@@ -5,7 +5,8 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 
-use crate::models::{Device, Template, TemplatePolicy, User, Workspace, WorkspacePolicy};
+use crate::audit;
+use crate::models::{Action, Device, Template, TemplatePolicy, User, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -34,7 +35,11 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
     ))
 }
 
-pub async fn store(workspace: Workspace, Valid(input): Valid<NewTemplate>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    workspace: Workspace,
+    Valid(input): Valid<NewTemplate>,
+) -> laravel::Result<Redirect> {
     let source = match input.from_device_id {
         Some(device_id) => {
             let device = Device::find(device_id)
@@ -49,6 +54,7 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewTemplate>) -> la
     };
 
     let template = create!(workspace.templates() { name: &input.name }).await?;
+    let details = source.as_ref().map(|device| format!("From the device {}", device.name));
     if let Some(device) = source {
         for variable in device.variables().get().await? {
             create!(template.variables() {
@@ -61,6 +67,8 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewTemplate>) -> la
             .await?;
         }
     }
+    let details = details.unwrap_or_default();
+    audit::record(&user, workspace.id, Action::TemplateAdded, &template.name, &details).await?;
 
     Ok(redirect!(index, workspace.id))
 }
@@ -69,8 +77,9 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<NewTemplate>) -> la
 pub async fn destroy(Authenticated(user): Authenticated<User>, template: Template) -> laravel::Result<Redirect> {
     user.authorize(TemplatePolicy::update, &template).await?;
 
-    let workspace_id = template.workspace_id;
+    let (workspace_id, name) = (template.workspace_id, template.name.clone());
     template.delete().await?;
+    audit::record(&user, workspace_id, Action::TemplateRemoved, &name, "").await?;
 
     Ok(redirect!(index, workspace_id))
 }

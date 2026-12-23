@@ -1,8 +1,9 @@
 import { Link, router } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight, ShieldCheck, Siren } from 'lucide-react';
+import { ShieldCheck, Siren } from 'lucide-react';
 
 import AlarmList from '@/components/AlarmList';
 import EmptyState from '@/components/EmptyState';
+import Pagination from '@/components/Pagination';
 import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
 import type { Alarm, Device, Paginated, Workspace } from '@/types';
@@ -92,38 +93,7 @@ export default function Index({ workspace, alarms, devices, filters, canManage }
                 />
             )}
 
-            {(alarms.prev_page_url || alarms.next_page_url) && (
-                <nav aria-label="Pages" className="flex items-center justify-between gap-4 text-sm text-zinc-500">
-                    <span>
-                        {alarms.from} to {alarms.to} of {alarms.total}
-                    </span>
-                    <div className="flex gap-2">
-                        <PageLink href={alarms.prev_page_url} label="Newer">
-                            <ChevronLeft className="size-4" />
-                        </PageLink>
-                        <PageLink href={alarms.next_page_url} label="Older">
-                            <ChevronRight className="size-4" />
-                        </PageLink>
-                    </div>
-                </nav>
-            )}
+            <Pagination page={alarms} />
         </AppLayout>
-    );
-}
-
-function PageLink({ href, label, children }: { href: string | null; label: string; children: React.ReactNode }) {
-    const style = 'inline-flex size-9 items-center justify-center rounded-lg border border-zinc-200 bg-white';
-    if (!href) {
-        return (
-            <span aria-hidden className={`${style} opacity-40`}>
-                {children}
-            </span>
-        );
-    }
-
-    return (
-        <Link href={href} aria-label={label} title={label} className={`${style} transition hover:bg-zinc-50`}>
-            {children}
-        </Link>
     );
 }

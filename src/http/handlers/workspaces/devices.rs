@@ -7,9 +7,9 @@ use laravel::validation::invalid;
 
 use crate::config::mqtt::Mqtt;
 use crate::http::handlers::workspaces::alarms;
-use crate::live;
-use crate::models::{Device, DevicePolicy, Firmware, Template, User, Variable, Workspace, WorkspacePolicy};
+use crate::models::{Action, Device, DevicePolicy, Firmware, Template, User, Variable, Workspace, WorkspacePolicy};
 use crate::mqtt::{Certificates, Endpoint, Server};
+use crate::{audit, live};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -47,7 +47,12 @@ pub async fn create(Authenticated(user): Authenticated<User>, workspace: Workspa
     Ok(inertia::render("devices/Create", props! { workspace, templates }))
 }
 
-pub async fn store(workspace: Workspace, mqtt: Section<Mqtt>, Valid(input): Valid<NewDevice>) -> laravel::Result<Page> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    workspace: Workspace,
+    mqtt: Section<Mqtt>,
+    Valid(input): Valid<NewDevice>,
+) -> laravel::Result<Page> {
     let template = match input.template_id {
         Some(template_id) => {
             let template = Template::find(template_id)
@@ -68,11 +73,16 @@ pub async fn store(workspace: Workspace, mqtt: Section<Mqtt>, Valid(input): Vali
         template_id: template.as_ref().map(|template| template.id),
     })
     .await?;
+    let details = template
+        .as_ref()
+        .map(|template| format!("From the template {}", template.name));
     if let Some(template) = template {
         for variable in template.variables().get().await? {
             variable.add_to(&device).await?;
         }
     }
+    let details = details.unwrap_or_default();
+    audit::record(&user, workspace.id, Action::DeviceAdded, &device.name, &details).await?;
 
     page(device, true, Some(token), &mqtt).await
 }
@@ -125,9 +135,26 @@ pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt:
     })
 }
 
-pub async fn update(mut device: Device, Valid(input): Valid<DeviceChanges>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut device: Device,
+    Valid(input): Valid<DeviceChanges>,
+) -> laravel::Result<Redirect> {
+    let old_name = device.name.clone();
     update!(device { name: input.name }).await?;
     live::device_changed(&device).await;
+
+    let changes = audit::changes([("Name", old_name, device.name.clone())]);
+    if !changes.is_empty() {
+        audit::record(
+            &user,
+            device.workspace_id,
+            Action::DeviceRenamed,
+            &device.name,
+            &changes,
+        )
+        .await?;
+    }
 
     Ok(redirect!(show, &device))
 }
@@ -139,9 +166,10 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(DevicePolicy::delete, &device).await?;
 
-    let (device_id, workspace_id) = (device.id, device.workspace_id);
+    let (device_id, workspace_id, name) = (device.id, device.workspace_id, device.name.clone());
     device.delete().await?;
     mqtt.disconnect(device_id);
+    audit::record(&user, workspace_id, Action::DeviceRemoved, &name, "").await?;
 
     Ok(redirect!(index, workspace_id))
 }

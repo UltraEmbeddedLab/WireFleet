@@ -4,9 +4,10 @@ use laravel::inertia::Page;
 use laravel::model::update;
 use laravel::prelude::*;
 
+use crate::audit;
 use crate::config::mqtt::Mqtt;
 use crate::http::handlers::workspaces::devices;
-use crate::models::{Device, DevicePolicy, User};
+use crate::models::{Action, Device, DevicePolicy, User};
 use crate::mqtt::Server;
 
 /// Replaces a device's token, such as one that leaked. The old token stops working at once, also
@@ -25,6 +26,7 @@ pub async fn update(
     })
     .await?;
     server.disconnect(device.id);
+    audit::record(&user, device.workspace_id, Action::TokenReplaced, &device.name, "").await?;
 
     devices::page(device, true, Some(token), &mqtt).await
 }

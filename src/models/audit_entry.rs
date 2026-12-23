@@ -1,0 +1,76 @@
+use laravel::model::{BelongsTo, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::models::User;
+
+/// Something a member changed in a workspace, or a command they sent. It tells what things were
+/// called at the time, since they may be renamed or removed later.
+#[model]
+pub struct AuditEntry {
+    pub id: u64,
+    pub workspace_id: u64,
+    pub user_id: Option<u64>,
+    pub source: Source,
+    pub action: Action,
+    /// The name of what was changed.
+    pub subject: String,
+    /// What changed about it, in words. Never secrets, such as webhook URLs.
+    pub details: Option<String>,
+    pub created_at: Timestamp,
+
+    /// Not for pages, which show only the name: whoever it was may have left the workspace.
+    #[belongs_to]
+    #[serde(skip)]
+    pub user: BelongsTo<Option<User>>,
+}
+
+/// Where a member did something.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Web,
+    /// The assistant prepared it, and the member approved it.
+    Assistant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    WorkspaceCreated,
+    WorkspaceChanged,
+    MemberAdded,
+    MemberChanged,
+    MemberRemoved,
+    MemberLeft,
+    DeviceAdded,
+    DeviceRenamed,
+    DeviceRemoved,
+    TokenReplaced,
+    CertificateIssued,
+    CertificateRemoved,
+    UpdateRequested,
+    UpdateCanceled,
+    VariableAdded,
+    VariableChanged,
+    VariableRemoved,
+    CommandSent,
+    TemplateAdded,
+    TemplateChanged,
+    TemplateRemoved,
+    FirmwareAdded,
+    FirmwareRemoved,
+    DashboardAdded,
+    DashboardChanged,
+    DashboardRemoved,
+    TriggerAdded,
+    TriggerChanged,
+    TriggerPaused,
+    TriggerResumed,
+    TriggerRemoved,
+    ScheduleAdded,
+    SchedulePaused,
+    ScheduleResumed,
+    ScheduleRemoved,
+}

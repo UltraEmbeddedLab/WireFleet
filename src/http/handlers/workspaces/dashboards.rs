@@ -3,8 +3,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
+use crate::audit;
 use crate::history::{History, Period};
-use crate::models::{Dashboard, DashboardPolicy, User, Widget, WidgetKind, Workspace, WorkspacePolicy};
+use crate::models::{Action, Dashboard, DashboardPolicy, User, Widget, WidgetKind, Workspace, WorkspacePolicy};
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -43,8 +44,13 @@ pub async fn create(Authenticated(user): Authenticated<User>, workspace: Workspa
     Ok(inertia::render("dashboards/Create", props! { workspace }))
 }
 
-pub async fn store(workspace: Workspace, Valid(input): Valid<NewDashboard>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    workspace: Workspace,
+    Valid(input): Valid<NewDashboard>,
+) -> laravel::Result<Redirect> {
     let dashboard = create!(workspace.dashboards() { name: &input.name }).await?;
+    audit::record(&user, workspace.id, Action::DashboardAdded, &dashboard.name, "").await?;
 
     Ok(redirect!(show, &dashboard))
 }
@@ -91,8 +97,9 @@ pub async fn show(
 pub async fn destroy(Authenticated(user): Authenticated<User>, dashboard: Dashboard) -> laravel::Result<Redirect> {
     user.authorize(DashboardPolicy::delete, &dashboard).await?;
 
-    let workspace_id = dashboard.workspace_id;
+    let (workspace_id, name) = (dashboard.workspace_id, dashboard.name.clone());
     dashboard.delete().await?;
+    audit::record(&user, workspace_id, Action::DashboardRemoved, &name, "").await?;
 
     Ok(redirect!(index, workspace_id))
 }

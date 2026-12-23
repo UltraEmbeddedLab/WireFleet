@@ -6,9 +6,10 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 use serde_json::json;
 
+use crate::audit;
 use crate::config::mqtt::Mqtt;
 use crate::http::handlers::workspaces::devices;
-use crate::models::{Device, DevicePolicy, User};
+use crate::models::{Action, Device, DevicePolicy, User};
 use crate::mqtt::{Certificates, Server};
 
 #[laravel::input]
@@ -23,6 +24,7 @@ pub struct CertificateRequest {
 /// Issues a certificate for a device, replacing the one it had. From then on the device connects
 /// over MQTT only with the new certificate, and its open connection closes.
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     certificates: Inject<Certificates>,
     server: Inject<Server>,
     mqtt: Section<Mqtt>,
@@ -47,6 +49,15 @@ pub async fn update(
     })
     .await?;
     server.disconnect(device.id);
+    let details = format!("Valid until {}", issued.expires_at.strftime("%Y-%m-%d"));
+    audit::record(
+        &user,
+        device.workspace_id,
+        Action::CertificateIssued,
+        &device.name,
+        &details,
+    )
+    .await?;
 
     // Rendered directly, like a new token, so the private key never touches the session store...
     Ok(devices::page(device, true, None, &mqtt).await?.with(
@@ -69,6 +80,7 @@ pub async fn destroy(
     })
     .await?;
     server.disconnect(device.id);
+    audit::record(&user, device.workspace_id, Action::CertificateRemoved, &device.name, "").await?;
 
     Ok(redirect!(devices::show, &device))
 }
