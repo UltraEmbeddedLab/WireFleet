@@ -204,7 +204,7 @@ function Invited({ email, url, emailed }: { email: string; url: string; emailed:
             <p>
                 {emailed
                     ? `${email} gets an email with this link. You can also send it to them yourself.`
-                    : `The email to ${email} couldn't be sent. Send them this link yourself.`}{' '}
+                    : `WireFleet couldn't email ${email}. Send them this link yourself.`}{' '}
                 It works once and isn't shown again.
             </p>
             <Secret label="Invitation link" value={url} />
@@ -213,29 +213,40 @@ function Invited({ email, url, emailed }: { email: string; url: string; emailed:
 }
 
 function InvitationRow({ invitation, canChange }: { invitation: Invitation; canChange: boolean }) {
-    const { email, role, workspace_id, expires_at } = invitation;
-    const expired = new Date(expires_at) <= new Date();
+    const { email, role, workspace_id, expires_at, works } = invitation;
+    const until = new Date(expires_at);
 
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4 text-sm">
             <div className="flex min-w-0 flex-1 basis-56 flex-col">
                 <span className="font-medium break-words">{email}</span>
-                <span className={expired ? 'text-red-700' : 'text-zinc-500'}>
-                    {expired ? 'Expired' : 'Works until'} {new Date(expires_at).toLocaleDateString()}
+                <span className={works ? 'text-zinc-500' : 'text-red-700'}>
+                    {works
+                        ? `Works until ${until.toLocaleDateString()}`
+                        : until <= new Date()
+                          ? `Expired ${until.toLocaleDateString()}`
+                          : 'Stopped working: whoever sent it may no longer give this role'}
                 </span>
             </div>
             <RoleBadge role={role} />
             {canChange && (
                 <div className="flex items-center gap-1">
-                    <Link
-                        href={`/workspaces/${workspace_id}/members`}
-                        method="post"
-                        data={{ email, role }}
-                        as="button"
-                        className="rounded-lg px-3 py-2 font-medium text-zinc-700 transition hover:bg-zinc-100"
-                    >
-                        Send again
-                    </Link>
+                    <Form action={`/workspaces/${workspace_id}/members`} method="post" className="contents">
+                        {({ errors, processing }) => (
+                            <>
+                                <input type="hidden" name="email" value={email} />
+                                <input type="hidden" name="role" value={role} />
+                                {errors.email && <p className="text-red-600">{errors.email}</p>}
+                                <button
+                                    type="submit"
+                                    disabled={processing}
+                                    className="rounded-lg px-3 py-2 font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60"
+                                >
+                                    Send again
+                                </button>
+                            </>
+                        )}
+                    </Form>
                     <Link
                         href={`/invitations/${invitation.id}`}
                         method="delete"

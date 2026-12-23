@@ -185,7 +185,7 @@ pub async fn tick() -> laravel::Result<()> {
 /// Moves the rollout on in which a device just finished its update, or failed to.
 pub async fn device_reported(device: &Device) {
     let moved = async {
-        for entry in updating(device).await? {
+        for entry in entries_of(device, vec![RolloutDeviceState::Updating]).await? {
             advance(entry.rollout_id).await?;
         }
         Ok::<_, laravel::Error>(())
@@ -195,25 +195,41 @@ pub async fn device_reported(device: &Device) {
     }
 }
 
-/// Takes a device out of the rollout that updates it, since someone canceled its update or picked
-/// another firmware. What it reports from now on says nothing about the rollout.
+/// Takes a device out of its rollout, since someone canceled its update or picked another firmware.
+/// What it reports from now on says nothing about the rollout, and its turn doesn't come anymore.
 pub async fn take_out(device: &Device, picked: Option<&Firmware>) -> laravel::Result<()> {
-    for entry in updating(device).await? {
-        if picked.is_some_and(|firmware| Some(firmware.id) == entry.rollout.firmware_id) {
-            continue;
+    let states = match picked {
+        Some(_) => vec![RolloutDeviceState::Waiting, RolloutDeviceState::Updating],
+        None => vec![RolloutDeviceState::Updating],
+    };
+    for entry in entries_of(device, states.clone()).await? {
+        let taken_out = db::transaction(async |_| {
+            // The rollout may start the device at this moment...
+            let rollout = lock(entry.rollout_id).await?;
+            if picked.is_some_and(|firmware| Some(firmware.id) == rollout.firmware_id) {
+                return Ok(false);
+            }
+            for entry in entries_of(device, states.clone()).await? {
+                if entry.rollout_id == rollout.id {
+                    close(entry, RolloutDeviceState::Skipped, None).await?;
+                }
+            }
+
+            Ok(true)
+        })
+        .await?;
+        if taken_out {
+            advance(entry.rollout_id).await?;
+            live::workspace_changed(device.workspace_id).await;
         }
-        let rollout_id = entry.rollout_id;
-        close(entry, RolloutDeviceState::Skipped, None).await?;
-        advance(rollout_id).await?;
     }
 
     Ok(())
 }
 
-async fn updating(device: &Device) -> laravel::Result<Vec<RolloutDevice>> {
+async fn entries_of(device: &Device, states: Vec<RolloutDeviceState>) -> laravel::Result<Vec<RolloutDevice>> {
     RolloutDevice::query()
-        .filter(RolloutDevice::device_id.eq(device.id) & RolloutDevice::state.eq(RolloutDeviceState::Updating))
-        .with(RolloutDevice::rollout)
+        .filter(RolloutDevice::device_id.eq(device.id) & RolloutDevice::state.is_in(states))
         .get()
         .await
 }

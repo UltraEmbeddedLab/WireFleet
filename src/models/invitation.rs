@@ -11,6 +11,8 @@ use crate::models::{MemberPolicy, User, Workspace, WorkspaceRole};
 pub struct Invitation {
     pub id: u64,
     pub workspace_id: u64,
+    #[serde(skip)]
+    pub invited_by_id: u64,
     pub email: String,
     pub role: WorkspaceRole,
     #[serde(skip)]
@@ -22,6 +24,9 @@ pub struct Invitation {
     #[belongs_to]
     #[serde(skip)]
     pub workspace: BelongsTo<Workspace>,
+    #[belongs_to]
+    #[serde(skip)]
+    pub invited_by: BelongsTo<User>,
 }
 
 impl Invitation {
@@ -35,14 +40,29 @@ impl Invitation {
         hex::encode(Sha256::digest(token))
     }
 
-    /// The invitation a link is for, with its workspace, unless it expired.
+    /// The invitation a link is for, with its workspace, while it works.
     pub async fn find_by_token(token: &str) -> laravel::Result<Option<Invitation>> {
-        Invitation::query()
+        let found = Invitation::query()
             .filter(Invitation::token_hash.eq(Invitation::hash(token)))
-            .filter(Invitation::expires_at.gt(laravel::now().timestamp()))
-            .with(Invitation::workspace)
+            .with((Invitation::workspace, Invitation::invited_by))
             .first()
-            .await
+            .await?;
+
+        match found {
+            Some(invitation) if invitation.works().await? => Ok(Some(invitation)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the link still lets someone in. It stops when whoever sent it may no longer give the
+    /// role, so nobody comes back with an invitation they sent themselves.
+    pub async fn works(&self) -> laravel::Result<bool> {
+        if self.expires_at <= laravel::now().timestamp() {
+            return Ok(false);
+        }
+        let role = self.invited_by.role_in(self.workspace_id).await?;
+
+        Ok(role.is_some_and(|role| role.can_assign(self.role)))
     }
 }
 

@@ -296,6 +296,15 @@ async fn updates_picked_by_hand_say_nothing_about_a_rollout(app: Application) ->
     assert_eq!(states().await?, [Skipped, Updating, Waiting, Updated]);
     assert_eq!(Rollout::find_or_fail(rollout.id).await?.state, RolloutState::Running);
 
+    app.put(format!("/devices/{}/firmware", setup.devices[2].id))
+        .acting_as(&setup.user)
+        .form([("firmware_id", other.id.to_string())])
+        .await
+        .assert_redirect();
+    assert_eq!(states().await?, [Skipped, Updating, Skipped, Updated]);
+    setup.succeeds(2).await?;
+    assert_eq!(Rollout::find_or_fail(rollout.id).await?.state, RolloutState::Finished);
+
     Ok(())
 }
 

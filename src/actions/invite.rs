@@ -21,7 +21,7 @@ pub struct Invited {
 /// An invitation's link, which can't be read again later: WireFleet keeps only its token's hash.
 pub struct Link {
     pub url: String,
-    /// Whether the mail server took the email with the link.
+    /// Whether the mail server took the email with the link. The `log` mailer only writes it down.
     pub emailed: bool,
 }
 
@@ -31,6 +31,7 @@ pub async fn invite(inviter: &User, workspace: &Workspace, email: &str, role: Wo
     Invitation::update_or_create(
         Invitation::workspace_id.eq(workspace.id) & Invitation::email.eq(email),
         create!(Invitation {
+            invited_by_id: inviter.id,
             role,
             token_hash: Invitation::hash(&token),
             expires_at: laravel::now().timestamp() + (24 * Invitation::VALID_DAYS).hours(),
@@ -61,6 +62,6 @@ pub async fn invite(inviter: &User, workspace: &Workspace, email: &str, role: Wo
 
     Ok(Link {
         url,
-        emailed: sent.is_ok(),
+        emailed: sent.is_ok() && laravel::config().mail.default != "log",
     })
 }

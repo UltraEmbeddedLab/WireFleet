@@ -30,11 +30,17 @@ async fn setup(role: WorkspaceRole) -> laravel::Result<Setup> {
 impl Setup {
     /// Invites someone, and returns the link they get by email.
     async fn invite(&self, app: &Application, email: &str, role: &str) -> String {
+        self.invite_as(&self.user, app, email, role).await
+    }
+
+    async fn invite_as(&self, user: &User, app: &Application, email: &str, role: &str) -> String {
         app.post(format!("/workspaces/{}/members", self.workspace.id))
-            .acting_as(&self.user)
+            .acting_as(user)
             .form([("email", email), ("role", role)])
             .await
-            .assert_ok();
+            .assert_ok()
+            .assert_inertia()
+            .equals("invited.emailed", false);
         let sent = self.mail.sent::<Invited>();
         let email = sent.last().expect("the invitation was sent");
 
@@ -246,6 +252,120 @@ async fn only_managers_invite_and_only_owners_invite_owners(app: Application) ->
         .assert_inertia()
         .has_count("invitations", 0);
     assert_eq!(Invitation::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_comes_back_with_an_invitation_they_sent(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Owner).await?;
+    let members = setup.workspace.members();
+    let mallory = User::factory().create().await?;
+    let role = WorkspaceRole::Owner;
+    members.attach((&mallory, joined!(Membership { role }))).await?;
+    let link = setup.invite_as(&mallory, &app, "second@example.com", "admin").await;
+    let member = format!("/workspaces/{}/members/{}", setup.workspace.id, mallory.id);
+    let shown_as = async |works: bool| {
+        app.get(format!("/workspaces/{}/members", setup.workspace.id))
+            .acting_as(&setup.user)
+            .await
+            .assert_inertia()
+            .equals("invitations.0.works", works);
+        let page = match works {
+            true => "invitations/Show",
+            false => "invitations/Expired",
+        };
+        app.get(&link).await.assert_inertia().component(page);
+    };
+
+    app.put(&member)
+        .acting_as(&setup.user)
+        .form([("role", "admin")])
+        .await
+        .assert_redirect();
+    shown_as(true).await;
+    app.put(&member)
+        .acting_as(&setup.user)
+        .form([("role", "member")])
+        .await
+        .assert_redirect();
+    shown_as(false).await;
+    app.delete(&member).acting_as(&setup.user).await.assert_redirect();
+    app.post(format!("{link}/acceptance"))
+        .acting_as(&mallory)
+        .await
+        .assert_inertia()
+        .component("invitations/Expired");
+    app.post("/register")
+        .form(registration("second@example.com", token_of(&link)))
+        .await
+        .assert_invalid(&["email"]);
+    assert_eq!(mallory.role_in(setup.workspace.id).await?, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_leave_the_invitations_of_owners_alone(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Owner).await?;
+    let admin = User::factory().create().await?;
+    let role = WorkspaceRole::Admin;
+    setup
+        .workspace
+        .members()
+        .attach((&admin, joined!(Membership { role })))
+        .await?;
+    let link = setup.invite(&app, "ben@example.com", "owner").await;
+    let add = async || {
+        app.post(format!("/workspaces/{}/members", setup.workspace.id))
+            .acting_as(&admin)
+            .form([("email", "ben@example.com"), ("role", "member")])
+            .await
+            .assert_invalid(&["email"]);
+    };
+
+    add().await;
+    create!(User::factory() { email: "ben@example.com" }).await?;
+    add().await;
+    app.get(&link)
+        .await
+        .assert_inertia()
+        .component("invitations/Show")
+        .equals("invitation.role", "owner");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn people_who_register_from_the_login_page_come_back_to_the_invitation(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Owner).await?;
+    let acceptance = format!("{}/acceptance", setup.invite(&app, "ben@example.com", "member").await);
+
+    let guest = app.get(&acceptance).await;
+    app.post("/register")
+        .with_cookies_from(&guest)
+        .form(registration("ben@example.com", ""))
+        .await
+        .assert_redirect_to(&acceptance);
+
+    Ok(())
+}
+
+fn with_a_mail_server() -> Application {
+    app::testing::configure().with_env("MAIL_MAILER", "resend").create()
+}
+
+#[laravel::test(app = with_a_mail_server)]
+async fn managers_learn_whether_the_email_went_out(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Owner).await?;
+
+    app.post(format!("/workspaces/{}/members", setup.workspace.id))
+        .acting_as(&setup.user)
+        .form([("email", "ben@example.com"), ("role", "member")])
+        .await
+        .assert_inertia()
+        .equals("invited.emailed", true)
+        .equals("invited.url", setup.mail.sent::<Invited>()[0].mailable().url.as_str());
 
     Ok(())
 }

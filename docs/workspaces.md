@@ -19,7 +19,8 @@ join.
 
 - The link works once, for 7 days, for whoever opens it. It is also shown to you after you invited
   someone, for servers that don't send email.
-- Sending an invitation again replaces the link. Withdrawing it makes the link stop working.
+- Sending an invitation again replaces the link. Withdrawing it makes the link stop working, and so
+  does removing whoever sent it, or changing their role to one that may not give the invited role.
 - People who register without the link don't join, even with the address you invited.
 - A user may send up to 20 invitations an hour.
 

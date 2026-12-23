@@ -21,6 +21,8 @@ export interface Invitation {
     email: string;
     role: WorkspaceRole;
     expires_at: string;
+    /** On the members page: whether the link still lets someone in. */
+    works?: boolean;
 }
 
 export interface Workspace {

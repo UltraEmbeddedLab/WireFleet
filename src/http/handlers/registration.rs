@@ -84,5 +84,9 @@ pub async fn store(auth: Auth<User>, Valid(form): Valid<Registration>) -> larave
 
     auth.login(&user).await?;
 
-    Ok(redirect!(dashboard::show))
+    // Someone who went from an invitation to the login page first comes back to it...
+    match form.invitation {
+        None => Ok(Redirect::intended(dashboard::show, ())),
+        Some(_) => Ok(redirect!(dashboard::show)),
+    }
 }

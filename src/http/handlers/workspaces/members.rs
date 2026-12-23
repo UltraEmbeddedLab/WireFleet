@@ -13,7 +13,8 @@ use crate::actions::invite;
 use crate::audit;
 use crate::http::handlers::dashboard;
 use crate::models::{
-    Action, Invitation, Member, MemberPolicy, Membership, User, Workspace, WorkspacePolicy, WorkspaceRole,
+    Action, Invitation, InvitationPolicy, Member, MemberPolicy, Membership, User, Workspace, WorkspacePolicy,
+    WorkspaceRole,
 };
 
 const INVITATIONS_PER_HOUR: Limit = Limit::per_hour(20);
@@ -43,6 +44,14 @@ pub struct MemberParams {
 struct Abilities {
     update: bool,
     delete: bool,
+}
+
+/// An invitation as the page lists it.
+#[derive(Serialize)]
+struct Invited {
+    #[serde(flatten)]
+    invitation: Invitation,
+    works: bool,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
@@ -76,13 +85,7 @@ async fn page(user: &User, workspace: Workspace) -> laravel::Result<Page> {
         .collect();
 
     let invitations = match role.is_some_and(WorkspaceRole::can_manage) {
-        true => {
-            Invitation::query()
-                .filter(Invitation::workspace_id.eq(workspace.id))
-                .order_by(Invitation::email.asc())
-                .get()
-                .await?
-        }
+        true => invitations_to(&workspace).await?,
         false => Vec::new(),
     };
 
@@ -90,6 +93,24 @@ async fn page(user: &User, workspace: Workspace) -> laravel::Result<Page> {
         "members/Index",
         props! { workspace, members, abilities, assignable, invitations },
     ))
+}
+
+async fn invitations_to(workspace: &Workspace) -> laravel::Result<Vec<Invited>> {
+    let invitations = Invitation::query()
+        .filter(Invitation::workspace_id.eq(workspace.id))
+        .with(Invitation::invited_by)
+        .order_by(Invitation::email.asc())
+        .get()
+        .await?;
+    let mut rows = Vec::with_capacity(invitations.len());
+    for invitation in invitations {
+        rows.push(Invited {
+            works: invitation.works().await?,
+            invitation,
+        });
+    }
+
+    Ok(rows)
 }
 
 /// Adds someone who has an account, and invites everyone else. The invitation's link is shown this
@@ -100,6 +121,17 @@ pub async fn store(
     Valid(input): Valid<NewMember>,
 ) -> laravel::Result<Response> {
     user.authorize(MemberPolicy::assign, (&workspace, &input.role)).await?;
+
+    // Adding them ends an earlier invitation...
+    let pending = Invitation::query()
+        .filter(Invitation::workspace_id.eq(workspace.id) & Invitation::email.eq(&input.email))
+        .first()
+        .await?;
+    if let Some(invitation) = &pending
+        && !user.can(InvitationPolicy::delete, invitation).await?
+    {
+        invalid!(email => "An owner already invited them to be an owner.");
+    }
 
     let Some(newcomer) = User::first_where(User::email.eq(&input.email)).await? else {
         // Anyone may create a workspace, so nobody may send strangers any number of emails...
@@ -119,10 +151,9 @@ pub async fn store(
         .members()
         .attach((&newcomer, joined!(Membership { role: input.role })))
         .await?;
-    Invitation::query()
-        .filter(Invitation::workspace_id.eq(workspace.id) & Invitation::email.eq(&newcomer.email))
-        .delete()
-        .await?;
+    if let Some(invitation) = pending {
+        invitation.delete().await?;
+    }
     let details = format!("{}, as {}", newcomer.email, input.role.label());
     audit::record(&user, workspace.id, Action::MemberAdded, &newcomer.name, &details).await?;
 

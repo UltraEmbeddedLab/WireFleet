@@ -8,16 +8,16 @@ use crate::models::{Action, Invitation, Membership, User, Workspace};
 /// invitation works once, but one that a member opens stays for whom it was meant.
 pub async fn accept_invitation(user: &User, token: &str) -> laravel::Result<Option<Workspace>> {
     db::transaction(async |_| {
-        let Some(invitation) = Invitation::query()
+        // Two people may open the link at the same moment...
+        Invitation::query()
             .filter(Invitation::token_hash.eq(Invitation::hash(token)))
-            .filter(Invitation::expires_at.gt(laravel::now().timestamp()))
             .lock_for_update()
             .first()
-            .await?
-        else {
+            .await?;
+        let Some(invitation) = Invitation::find_by_token(token).await? else {
             return Ok(None);
         };
-        let workspace = Workspace::find_or_fail(invitation.workspace_id).await?;
+        let workspace = Workspace::clone(&invitation.workspace);
         if user.role_in(workspace.id).await?.is_some() {
             return Ok(Some(workspace));
         }
