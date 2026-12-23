@@ -33,7 +33,8 @@ together, backed by PostgreSQL.
 - **Fleets:** device templates, and firmware updates over the air with rollback on the Pico 2 W.
 - **Assistant:** ask about your devices in plain language, with the AI provider of your choice or a
   local model; commands it prepares wait for your approval.
-- **Teams:** workspaces with owners, admins and members, and an audit log of who changed what.
+- **Teams:** workspaces with owners, admins and members, invitations by email, and an audit log of who
+  changed what.
 - **Your data:** charts over an hour to 90 days, a retention period of your choice, and CSV export.
 
 > [!WARNING]

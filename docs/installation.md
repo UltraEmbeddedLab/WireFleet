@@ -40,6 +40,7 @@ cargo build --release
 ```
 
 - Put WireFleet behind a reverse proxy that serves HTTPS, and set `APP_URL` to its public URL.
+- Set `REGISTRATION_OPEN=false` unless everyone who reaches the server may create an account.
 - Set `APP_ENV=production` and `APP_DEBUG=false`, and keep `.env` readable by WireFleet's user only.
 - Run a single WireFleet process: live updates and the MQTT broker live in that process.
 - Give devices the TLS listener on port 8883 and keep plain MQTT on `127.0.0.1` (the default). See
@@ -62,4 +63,5 @@ sessions, logging), these are WireFleet's:
 | `MQTT_DEVICE_CA_CERT`, `MQTT_DEVICE_CA_KEY` | | The authority that issues device certificates, created with `mqtt:device-ca`. |
 | `MQTT_MAX_CONNECTIONS_PER_IP` | `100` | Connections one IP address may have open. Raise it when more devices share one public address, such as behind a NAT router. |
 | `WEBHOOK_ALLOW_PRIVATE` | `false` | Lets trigger webhooks reach loopback and private addresses, such as a home automation server on your network. Leave it off when people you don't trust can sign up. |
-| `MAIL_MAILER` | `log` | How trigger alerts and password resets are sent. With `log`, emails appear in the logs. |
+| `REGISTRATION_OPEN` | `true` | Whether everyone may create an account. With `false`, only people with an [invitation](workspaces.md#members) may, and whoever creates the first account. |
+| `MAIL_MAILER` | `log` | How trigger alerts, invitations and password resets are sent. With `log`, emails appear in the logs. |

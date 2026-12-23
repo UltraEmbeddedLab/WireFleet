@@ -1,14 +1,16 @@
 use laravel::Enum;
 use laravel::http::client::Attachment;
+use laravel::mail;
 use laravel::model::{create, joined, update};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
+use app::actions::Invited;
 use app::audit::{self, Actor};
 use app::models::{
-    Action, ApiKey, AuditEntry, Dashboard, Device, Firmware, Membership, Permission, Rollout, Schedule, Template,
-    TemplateVariable, Trigger, User, ValueType, Variable, Widget, Workspace, WorkspaceRole,
+    Action, ApiKey, AuditEntry, Dashboard, Device, Firmware, Invitation, Membership, Permission, Rollout, Schedule,
+    Template, TemplateVariable, Trigger, User, ValueType, Variable, Widget, Workspace, WorkspaceRole,
 };
 use app::mqtt::{Authority, Certificates};
 
@@ -299,6 +301,30 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
     ])
     .await?;
 
+    let mail = mail::fake();
+    let invite = async |role: &str| {
+        app.post(at("members"))
+            .acting_as(&user)
+            .form([("email", "cleo@example.com"), ("role", role)])
+            .await
+            .assert_ok();
+    };
+    invite("admin").await;
+    delete(format!("/invitations/{}", Invitation::query().sole().await?.id)).await;
+    invite("member").await;
+    let link = mail.sent::<Invited>()[1].mailable().url.clone();
+    app.post(format!("{link}/acceptance"))
+        .acting_as(&ben)
+        .await
+        .assert_redirect();
+    check(&[
+        (Action::InvitationSent, "cleo@example.com", "As admin"),
+        (Action::InvitationWithdrawn, "cleo@example.com", ""),
+        (Action::InvitationSent, "cleo@example.com", "As member"),
+        (Action::InvitationAccepted, "Ben", "cleo@example.com, as member"),
+    ])
+    .await?;
+
     let settings = [("name", "Farm"), ("retention_days", "30")];
     put(at("settings"), &settings).await;
     put(at("settings"), &settings).await;
@@ -323,7 +349,7 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
         .collect();
     assert!(missing.is_empty(), "never recorded: {missing:?}");
     let by_ben = AuditEntry::query().filter(AuditEntry::user_id.eq(ben.id)).count();
-    assert_eq!(by_ben.await?, 1, "entries tell who did it");
+    assert_eq!(by_ben.await?, 2, "entries tell who did it");
 
     Ok(())
 }

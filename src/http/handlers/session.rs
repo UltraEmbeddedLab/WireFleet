@@ -4,7 +4,7 @@ use laravel::inertia::{self, Inertia, Page, props};
 use laravel::prelude::*;
 use laravel::rate_limit::Limit;
 
-use crate::http::handlers::dashboard;
+use crate::http::handlers::{dashboard, registration};
 use crate::models::User;
 
 #[laravel::input]
@@ -20,8 +20,10 @@ pub struct Login {
 }
 
 #[laravel::auth::page(login)]
-pub async fn create() -> Page {
-    inertia::render("auth/Login", props! {})
+pub async fn create() -> laravel::Result<Page> {
+    let can_register = registration::is_open().await?;
+
+    Ok(inertia::render("auth/Login", props! { "canRegister" => can_register }))
 }
 
 /// Logins one address may try a minute for one account. The route limits each address across every

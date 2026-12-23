@@ -11,8 +11,20 @@ triggers, schedules and alarms. Nobody sees anything of a workspace they aren't 
 | Admin | Also change everything, send commands, and manage members other than owners |
 | Owner | Also manage owners, and delete the workspace |
 
-People need a WireFleet account before they can be added. A workspace always keeps at least one
-owner.
+A workspace always keeps at least one owner.
+
+Add people by their email address on the Members page. Those who have a WireFleet account see the
+workspace right away. Everyone else gets an invitation by email, with a link to create an account and
+join.
+
+- The link works once, for 7 days, for whoever opens it. It is also shown to you after you invited
+  someone, for servers that don't send email.
+- Sending an invitation again replaces the link. Withdrawing it makes the link stop working.
+- People who register without the link don't join, even with the address you invited.
+- A user may send up to 20 invitations an hour.
+
+By default everyone may register. Set `REGISTRATION_OPEN=false` to let only invited people create an
+account, see [Configuration](installation.md#configuration).
 
 ## Audit log
 

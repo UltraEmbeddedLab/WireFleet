@@ -14,6 +14,15 @@ export interface Member extends User {
     join: { role: WorkspaceRole; created_at: string };
 }
 
+/** Lets whoever has its link join a workspace, once. */
+export interface Invitation {
+    id: number;
+    workspace_id: number;
+    email: string;
+    role: WorkspaceRole;
+    expires_at: string;
+}
+
 export interface Workspace {
     id: number;
     name: string;
@@ -241,6 +250,9 @@ export type AuditAction =
     | 'member_changed'
     | 'member_removed'
     | 'member_left'
+    | 'invitation_sent'
+    | 'invitation_withdrawn'
+    | 'invitation_accepted'
     | 'device_added'
     | 'device_changed'
     | 'device_removed'

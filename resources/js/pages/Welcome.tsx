@@ -8,11 +8,12 @@ import sky from '../../images/sky.webp';
 
 interface Props {
     laravelVersion: string;
+    canRegister: boolean;
 }
 
 const docs = 'https://laravel.com/rust/docs';
 
-export default function Welcome({ laravelVersion }: Props) {
+export default function Welcome({ laravelVersion, canRegister }: Props) {
     const { auth } = usePage<SharedProps>().props;
 
     return (
@@ -26,7 +27,7 @@ export default function Welcome({ laravelVersion }: Props) {
                     ) : (
                         <>
                             <Link href="/login">Log in</Link>
-                            <Link href="/register">Register</Link>
+                            {canRegister && <Link href="/register">Register</Link>}
                         </>
                     )}
                 </nav>

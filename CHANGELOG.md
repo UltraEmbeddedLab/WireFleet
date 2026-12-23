@@ -34,6 +34,9 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **API for programs:** owners and admins create API keys that let programs read devices, histories
   and alarms, send commands, or manage devices, each within one workspace. See
   [docs/api.md](docs/api.md).
+- **Invitations:** adding someone without an account to a workspace emails them a link to create one
+  and join. `REGISTRATION_OPEN=false` lets only invited people register. See
+  [docs/workspaces.md](docs/workspaces.md#members).
 - **Firmware rollouts:** update every device, or those with a tag, a few at a time. One device goes
   first, and the rollout pauses when too many fail. See
   [docs/firmware-updates.md](docs/firmware-updates.md#rollouts).

@@ -5,7 +5,7 @@ import StatusMessage from '@/components/StatusMessage';
 import TextField from '@/components/TextField';
 import AuthLayout from '@/layouts/AuthLayout';
 
-export default function Login() {
+export default function Login({ canRegister }: { canRegister: boolean }) {
     return (
         <AuthLayout title="Welcome back" description="Log in to manage your devices and dashboards.">
             <StatusMessage />
@@ -43,12 +43,17 @@ export default function Login() {
                         <PrimaryButton type="submit" disabled={processing}>
                             Log in
                         </PrimaryButton>
-                        <p className="text-center text-sm text-zinc-500">
-                            No account yet?{' '}
-                            <Link href="/register" className="font-semibold text-emerald-600 hover:text-emerald-700">
-                                Create one
-                            </Link>
-                        </p>
+                        {canRegister && (
+                            <p className="text-center text-sm text-zinc-500">
+                                No account yet?{' '}
+                                <Link
+                                    href="/register"
+                                    className="font-semibold text-emerald-600 hover:text-emerald-700"
+                                >
+                                    Create one
+                                </Link>
+                            </p>
+                        )}
                     </>
                 )}
             </Form>

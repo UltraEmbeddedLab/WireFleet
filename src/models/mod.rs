@@ -5,6 +5,7 @@ mod conversation;
 mod dashboard;
 mod device;
 mod firmware;
+mod invitation;
 mod reading;
 mod rollout;
 mod schedule;
@@ -22,6 +23,7 @@ pub use conversation::{Call, CallState, Conversation, ConversationMessage, Conve
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};
 pub use device::{Device, DeviceFactory, DevicePolicy};
 pub use firmware::{Firmware, FirmwarePolicy, FirmwareState};
+pub use invitation::{Invitation, InvitationPolicy};
 pub use reading::Reading;
 pub use rollout::{Rollout, RolloutDevice, RolloutDeviceState, RolloutPolicy, RolloutState};
 pub use schedule::{Schedule, ScheduleFactory};

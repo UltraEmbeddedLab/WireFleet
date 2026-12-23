@@ -4,18 +4,25 @@ use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::model::joined;
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
+use crate::actions::invite;
 use crate::audit;
 use crate::http::handlers::dashboard;
-use crate::models::{Action, Member, MemberPolicy, Membership, User, Workspace, WorkspacePolicy, WorkspaceRole};
+use crate::models::{
+    Action, Invitation, Member, MemberPolicy, Membership, User, Workspace, WorkspacePolicy, WorkspaceRole,
+};
+
+const INVITATIONS_PER_HOUR: Limit = Limit::per_hour(20);
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
 pub struct NewMember {
     #[transform(lowercase)]
-    #[validate(required, email)]
+    #[validate(required, email, max_length(255))]
     email: String,
     role: WorkspaceRole,
 }
@@ -41,6 +48,10 @@ struct Abilities {
 pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
     user.authorize(WorkspacePolicy::view, &workspace).await?;
 
+    page(&user, workspace).await
+}
+
+async fn page(user: &User, workspace: Workspace) -> laravel::Result<Page> {
     let members = workspace
         .members()
         .joined()
@@ -64,21 +75,42 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
         .filter(|candidate| role.is_some_and(|role| role.can_assign(*candidate)))
         .collect();
 
+    let invitations = match role.is_some_and(WorkspaceRole::can_manage) {
+        true => {
+            Invitation::query()
+                .filter(Invitation::workspace_id.eq(workspace.id))
+                .order_by(Invitation::email.asc())
+                .get()
+                .await?
+        }
+        false => Vec::new(),
+    };
+
     Ok(inertia::render(
         "members/Index",
-        props! { workspace, members, abilities, assignable },
+        props! { workspace, members, abilities, assignable, invitations },
     ))
 }
 
+/// Adds someone who has an account, and invites everyone else. The invitation's link is shown this
+/// one time, for servers that don't send email.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     workspace: Workspace,
     Valid(input): Valid<NewMember>,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     user.authorize(MemberPolicy::assign, (&workspace, &input.role)).await?;
 
     let Some(newcomer) = User::first_where(User::email.eq(&input.email)).await? else {
-        invalid!(email => "No WireFleet account uses this email address.");
+        // Anyone may create a workspace, so nobody may send strangers any number of emails...
+        let key = format!("invitations:{}", user.id);
+        if rate_limit::attempt(&key, INVITATIONS_PER_HOUR).await?.is_err() {
+            invalid!(email => "You invited many people within an hour. Try again later.");
+        }
+        let link = invite(&user, &workspace, &input.email, input.role).await?;
+        let invited = json!({ "email": input.email, "url": link.url, "emailed": link.emailed });
+
+        return Ok(page(&user, workspace).await?.with("invited", invited).into_response());
     };
     if newcomer.role_in(workspace.id).await?.is_some() {
         invalid!(email => "They're already a member of this workspace.");
@@ -87,12 +119,16 @@ pub async fn store(
         .members()
         .attach((&newcomer, joined!(Membership { role: input.role })))
         .await?;
+    Invitation::query()
+        .filter(Invitation::workspace_id.eq(workspace.id) & Invitation::email.eq(&newcomer.email))
+        .delete()
+        .await?;
     let details = format!("{}, as {}", newcomer.email, input.role.label());
     audit::record(&user, workspace.id, Action::MemberAdded, &newcomer.name, &details).await?;
 
     inertia::flash("toast", format!("{} joined {}.", newcomer.name, workspace.name))?;
 
-    Ok(redirect!(index, workspace.id))
+    Ok(redirect!(index, workspace.id).into_response())
 }
 
 pub async fn update(

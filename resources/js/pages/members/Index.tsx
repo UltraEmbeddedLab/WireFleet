@@ -1,14 +1,15 @@
-import { Form, router, usePage } from '@inertiajs/react';
-import { Crown, LogOut, ShieldCheck, User as UserIcon, UserMinus, UserPlus, type LucideIcon } from 'lucide-react';
+import { Form, Link, router, usePage } from '@inertiajs/react';
+import { Crown, LogOut, ShieldCheck, User as UserIcon, UserMinus, UserPlus, X, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import ConfirmDialog, { DangerButton, DialogActions } from '@/components/ConfirmDialog';
 import PrimaryButton from '@/components/PrimaryButton';
+import Secret from '@/components/Secret';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import UserAvatar from '@/components/UserAvatar';
 import AppLayout from '@/layouts/AppLayout';
-import type { Member, SharedProps, Workspace, WorkspaceRole } from '@/types';
+import type { Invitation, Member, SharedProps, Workspace, WorkspaceRole } from '@/types';
 
 interface Props {
     workspace: Workspace;
@@ -17,6 +18,10 @@ interface Props {
     abilities: Record<number, { update: boolean; delete: boolean }>;
     /** The roles the signed-in user may give; empty for members. */
     assignable: WorkspaceRole[];
+    /** The people who have yet to accept; empty for members. */
+    invitations: Invitation[];
+    /** The invitation that was just sent, with its link, shown this one time. */
+    invited?: { email: string; url: string; emailed: boolean };
 }
 
 const roles: Record<WorkspaceRole, { label: string; icon: LucideIcon; tone: string; summary: string }> = {
@@ -40,7 +45,7 @@ const roles: Record<WorkspaceRole, { label: string; icon: LucideIcon; tone: stri
     },
 };
 
-export default function Index({ workspace, members, abilities, assignable }: Props) {
+export default function Index({ workspace, members, abilities, assignable, invitations, invited }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const [removing, setRemoving] = useState<Member | null>(null);
     const leaving = removing?.id === auth.user?.id;
@@ -52,8 +57,9 @@ export default function Index({ workspace, members, abilities, assignable }: Pro
             breadcrumbs={[{ label: workspace.name }]}
             workspaceId={workspace.id}
         >
-            <div className="grid max-w-6xl gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
                 <div className="flex flex-col gap-6">
+                    {invited && <Invited key={invited.url} {...invited} />}
                     {assignable.length > 0 && <AddMember workspace={workspace} assignable={assignable} />}
 
                     <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs">
@@ -77,6 +83,23 @@ export default function Index({ workspace, members, abilities, assignable }: Pro
                             ))}
                         </ul>
                     </section>
+
+                    {invitations.length > 0 && (
+                        <section className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs">
+                            <header className="border-b border-zinc-100 px-5 py-4">
+                                <h2 className="font-semibold">Invited</h2>
+                            </header>
+                            <ul className="divide-y divide-zinc-100">
+                                {invitations.map((invitation) => (
+                                    <InvitationRow
+                                        key={invitation.id}
+                                        invitation={invitation}
+                                        canChange={assignable.includes(invitation.role)}
+                                    />
+                                ))}
+                            </ul>
+                        </section>
+                    )}
                 </div>
 
                 <aside className="flex h-fit flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs">
@@ -144,7 +167,8 @@ function AddMember({ workspace, assignable }: { workspace: Workspace; assignable
                         <div className="flex flex-col gap-0.5">
                             <h2 className="font-semibold">Add a member</h2>
                             <p className="text-sm text-zinc-500">
-                                They need a WireFleet account, and see the workspace as soon as you add them.
+                                People with a WireFleet account see the workspace right away. Everyone else gets an
+                                invitation by email.
                             </p>
                         </div>
                     </div>
@@ -171,6 +195,62 @@ function AddMember({ workspace, assignable }: { workspace: Workspace; assignable
                 </>
             )}
         </Form>
+    );
+}
+
+function Invited({ email, url, emailed }: { email: string; url: string; emailed: boolean }) {
+    return (
+        <section className="flex flex-col gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+            <p>
+                {emailed
+                    ? `${email} gets an email with this link. You can also send it to them yourself.`
+                    : `The email to ${email} couldn't be sent. Send them this link yourself.`}{' '}
+                It works once and isn't shown again.
+            </p>
+            <Secret label="Invitation link" value={url} />
+        </section>
+    );
+}
+
+function InvitationRow({ invitation, canChange }: { invitation: Invitation; canChange: boolean }) {
+    const { email, role, workspace_id, expires_at } = invitation;
+    const expired = new Date(expires_at) <= new Date();
+
+    return (
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-4 text-sm">
+            <div className="flex min-w-0 flex-1 basis-56 flex-col">
+                <span className="font-medium break-words">{email}</span>
+                <span className={expired ? 'text-red-700' : 'text-zinc-500'}>
+                    {expired ? 'Expired' : 'Works until'} {new Date(expires_at).toLocaleDateString()}
+                </span>
+            </div>
+            <RoleBadge role={role} />
+            {canChange && (
+                <div className="flex items-center gap-1">
+                    <Link
+                        href={`/workspaces/${workspace_id}/members`}
+                        method="post"
+                        data={{ email, role }}
+                        as="button"
+                        className="rounded-lg px-3 py-2 font-medium text-zinc-700 transition hover:bg-zinc-100"
+                    >
+                        Send again
+                    </Link>
+                    <Link
+                        href={`/invitations/${invitation.id}`}
+                        method="delete"
+                        as="button"
+                        preserveScroll
+                        onBefore={() => confirm(`Withdraw the invitation of ${email}? Its link stops working.`)}
+                        className="rounded-lg p-2 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Withdraw the invitation of ${email}`}
+                        title="Withdraw"
+                    >
+                        <X className="size-4" />
+                    </Link>
+                </div>
+            )}
+        </li>
     );
 }
 

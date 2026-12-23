@@ -66,11 +66,6 @@ async fn managers_add_people_who_have_an_account(app: Application) -> laravel::R
         .assert_invalid(&["email"]);
     app.post(members_of(&workspace))
         .acting_as(&admin)
-        .form([("email", "nobody@example.com"), ("role", "member")])
-        .await
-        .assert_invalid(&["email"]);
-    app.post(members_of(&workspace))
-        .acting_as(&admin)
         .form([("email", "ana@example.com"), ("role", "boss")])
         .await
         .assert_invalid(&["role"]);

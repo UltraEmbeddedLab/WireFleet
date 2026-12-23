@@ -4,6 +4,7 @@ pub mod conversations;
 pub mod dashboard;
 pub mod dashboards;
 pub mod devices;
+pub mod invitations;
 pub mod new_password;
 pub mod password_reset_link;
 pub mod registration;

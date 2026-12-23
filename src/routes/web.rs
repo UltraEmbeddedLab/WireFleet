@@ -5,12 +5,13 @@ use laravel::rate_limit::Limit;
 use laravel::routing::resource;
 
 use crate::http::handlers::{
-    alarms, conversations, dashboard, dashboards, devices, new_password, password_reset_link, registration, rollouts,
-    schedules, session, templates, triggers, variables, welcome, workspaces,
+    alarms, conversations, dashboard, dashboards, devices, invitations, new_password, password_reset_link,
+    registration, rollouts, schedules, session, templates, triggers, variables, welcome, workspaces,
 };
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
+    route.get("/join/{token}", invitations::show);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/register", registration::create);
@@ -58,6 +59,9 @@ pub fn routes(route: &mut Router) {
         resource!(variables::history).single();
         resource!(variables::readings);
         resource!(workspaces::members);
+        route.delete("/invitations/{invitation}", invitations::destroy);
+        route.get("/join/{token}/acceptance", invitations::acceptance::create);
+        route.post("/join/{token}/acceptance", invitations::acceptance::store);
         resource!(workspaces::settings).single();
         resource!(workspaces::audit);
         resource!(workspaces::api_keys).shallow();

@@ -201,7 +201,7 @@ impl MemberPolicy {
 }
 
 impl MemberPolicy {
-    fn assigning(own: Option<WorkspaceRole>, role: WorkspaceRole) -> Access {
+    pub(super) fn assigning(own: Option<WorkspaceRole>, role: WorkspaceRole) -> Access {
         match own {
             None => Access::deny_as_not_found(),
             Some(own) if !own.can_manage() => Access::deny("Only workspace owners and admins can do this."),
