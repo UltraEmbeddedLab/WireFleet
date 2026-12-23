@@ -24,7 +24,7 @@ async fn a_reset_link_is_emailed_to_the_user(app: Application) -> laravel::Resul
         .await
         .assert_redirect();
 
-    mail.assert_queued_where::<ResetPasswordEmail>(|queued| queued.has_to(&user.email));
+    mail.assert_sent_where::<ResetPasswordEmail>(|sent| sent.has_to(&user.email));
 
     Ok(())
 }
@@ -50,10 +50,10 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
     app.post("/forgot-password")
         .form([("email", user.email.as_str())])
         .await;
-    let emails = mail.queued::<ResetPasswordEmail>();
-    let token = &emails[0].mailable().token;
+    let emails = mail.sent::<ResetPasswordEmail>();
+    let ResetPasswordEmail { url, token } = emails[0].mailable();
 
-    app.get(format!("/reset-password/{token}?email={}", user.email))
+    app.get(url.as_str())
         .await
         .assert_inertia()
         .component("auth/ResetPassword")
