@@ -1,6 +1,6 @@
-import { Form, Link } from '@inertiajs/react';
+import { Form, Link, router } from '@inertiajs/react';
 import { Check, Copy, Download, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableIcon, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import ConnectDevice from '@/components/ConnectDevice';
 import { FirmwareSetting } from '@/components/DeviceFirmware';
@@ -41,6 +41,14 @@ export default function Show({
     firmwares,
     mqtt,
 }: Props) {
+    // A new device or credential is shown right from the request that created it, whose URL is not
+    // this page's. A live update would load that URL, and the credential shown once would be gone...
+    const url = `/devices/${device.id}`;
+    useEffect(() => {
+        if (window.location.pathname !== url) {
+            router.replace({ url, preserveState: true, preserveScroll: true });
+        }
+    }, [url]);
     useLiveUpdates(workspace.id, ['device', 'variables'], device.id);
 
     return (
