@@ -26,7 +26,7 @@ use sha2::Sha256;
 use tracing::{error, warn};
 
 use crate::http::handlers::workspaces;
-use crate::models::{Alarm, AlarmDelivery, Channel, DeliveryStatus, Device, Trigger, Variable, Workspace};
+use crate::models::{Alarm, AlarmDelivery, Channel, DeliveryStatus, Device, Severity, Trigger, Variable, Workspace};
 use crate::{live, webhooks};
 
 /// About how many alarms of a trigger WireFleet alerts in an hour. A value that keeps crossing the
@@ -97,16 +97,12 @@ pub async fn record<'a>(
     let changed = db::transaction(async |_| {
         // Only one of several checks that race on the same trigger sees the change, and none does
         // once the trigger was edited or paused...
-        let current = Trigger::query()
-            .filter(Trigger::id.eq(trigger.id))
-            .lock_for_update()
-            .first()
-            .await?;
-        let Some(mut current) = current.filter(|current| current.enabled && current.checks_like(trigger)) else {
+        let Some(mut current) = trigger.lock_unchanged().await? else {
             return Ok(false);
         };
         update!(current {
             firing: holds,
+            holding_since: None,
             fired_at: if holds { Some(now) } else { trigger.fired_at },
         })
         .await?;
@@ -117,6 +113,7 @@ pub async fn record<'a>(
                     workspace_id: device.workspace_id,
                     device_id: device.id,
                     trigger_id: Some(trigger.id),
+                    severity: trigger.severity,
                     title: &alert.title,
                     value: alert.reported.map(|(_, value)| value.clone()),
                     started_at: now,
@@ -154,6 +151,7 @@ pub async fn end(trigger_ids: Vec<u64>) -> laravel::Result<()> {
         .filter(Trigger::id.is_in(trigger_ids.clone()))
         .update()
         .firing(false)
+        .holding_since(None::<Timestamp>)
         .await?;
     let raised_by: Vec<Option<u64>> = trigger_ids.into_iter().map(Some).collect();
     Alarm::query()
@@ -199,7 +197,12 @@ async fn store_deliveries(
 
     let message = json!({
         "event": change.event(),
-        "alarm": { "id": alarm.id, "started_at": alarm.started_at, "cleared_at": alarm.cleared_at },
+        "alarm": {
+            "id": alarm.id,
+            "severity": alarm.severity,
+            "started_at": alarm.started_at,
+            "cleared_at": alarm.cleared_at,
+        },
         "trigger": { "id": trigger.id, "condition": trigger.condition, "threshold": trigger.threshold },
         "device": { "id": device.id, "name": device.name },
         "variable": alert.reported.map(|(variable, _)| json!({ "key": variable.key, "name": variable.name })),
@@ -419,8 +422,12 @@ async fn send_email(delivery: &AlarmDelivery, alarm: &Alarm, trigger: &Trigger) 
     }
 
     let text = |field: &str| delivery.message[field].as_str().unwrap_or_default().to_owned();
+    let is_critical = alarm.severity == Severity::Critical && text("event") == Change::Started.event();
     let email = mail::to(email.as_str()).send(TriggerFired {
-        title: text("title"),
+        title: match is_critical {
+            true => format!("Critical: {}", text("title")),
+            false => text("title"),
+        },
         details: text("details"),
         url: text("url"),
     });

@@ -16,7 +16,13 @@ pub struct Trigger {
     pub device_id: Uuid,
     pub variable_id: Option<u64>,
     pub condition: Condition,
+    #[default]
+    pub severity: Severity,
     pub threshold: Option<Value>,
+    /// The value that is back to normal, for a value that keeps crossing the threshold otherwise.
+    pub clear_threshold: Option<Value>,
+    /// How long the condition has to hold before the trigger fires; at once without.
+    pub hold_minutes: Option<i32>,
     pub offline_minutes: Option<i32>,
     pub email: Option<String>,
     /// Pages show only where a webhook goes, since its URL often holds a secret.
@@ -33,6 +39,8 @@ pub struct Trigger {
     /// Whether the condition holds now. A trigger alerts each time its condition starts to hold,
     /// never while it keeps holding.
     pub firing: bool,
+    /// Since when the condition holds, while the trigger waits for `hold_minutes` to pass.
+    pub holding_since: Option<Timestamp>,
     pub fired_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -42,20 +50,54 @@ pub struct Trigger {
 }
 
 impl Trigger {
-    /// Whether nothing that decides about alarms changed since `earlier` was read.
-    pub fn checks_like(&self, earlier: &Self) -> bool {
-        let state = |trigger: &Self| (trigger.enabled, trigger.firing, trigger.device_id, trigger.variable_id);
+    /// Locks the trigger for the current transaction, unless it was edited, paused or removed, or
+    /// another check noticed a change, since it was read.
+    pub async fn lock_unchanged(&self) -> laravel::Result<Option<Self>> {
+        let current = Self::query()
+            .filter(Self::id.eq(self.id))
+            .lock_for_update()
+            .first()
+            .await?;
 
-        state(self) == state(earlier)
-            && self.condition == earlier.condition
-            && self.threshold == earlier.threshold
-            && self.offline_minutes == earlier.offline_minutes
+        Ok(current.filter(|current| current.enabled && current.checks_like(self)))
+    }
+
+    fn checks_like(&self, other: &Self) -> bool {
+        self.device_id == other.device_id
+            && self.variable_id == other.variable_id
+            && self.condition == other.condition
+            && self.threshold == other.threshold
+            && self.clear_threshold == other.clear_threshold
+            && self.hold_minutes == other.hold_minutes
+            && self.offline_minutes == other.offline_minutes
+            && self.firing == other.firing
+            && self.holding_since == other.holding_since
+    }
+
+    /// Whether the condition holds for a value. Once the trigger fired, it holds until the value
+    /// is past the clear threshold.
+    pub fn holds_for(&self, value: &Value) -> bool {
+        let clear_threshold = self.clear_threshold.as_ref().filter(|_| self.firing);
+
+        clear_threshold
+            .or(self.threshold.as_ref())
+            .is_some_and(|threshold| self.condition.is_met(value, threshold))
     }
 
     /// A secret that signs a webhook's requests. Prefixed so leaked secrets are easy to spot.
     pub fn generate_webhook_secret() -> String {
         format!("wfw_{}", laravel::str::random(40))
     }
+}
+
+/// How much an alarm matters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Info,
+    #[default]
+    Warning,
+    Critical,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]

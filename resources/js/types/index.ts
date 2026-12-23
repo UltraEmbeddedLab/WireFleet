@@ -175,12 +175,19 @@ export interface HistorySummary {
 
 export type Condition = 'above' | 'below' | 'equals' | 'offline';
 
+export type Severity = 'info' | 'warning' | 'critical';
+
 export interface Trigger {
     id: number;
     device_id: string;
     variable_id: number | null;
     condition: Condition;
+    severity: Severity;
     threshold: unknown;
+    /** From where a value above or below the threshold is back to normal. */
+    clear_threshold: unknown;
+    /** How long the condition has to hold before the trigger fires. */
+    hold_minutes: number | null;
     offline_minutes: number | null;
     email: string | null;
     /** Only the host, since a webhook's URL often holds a secret. */
@@ -201,6 +208,7 @@ export interface Alarm {
     device_id: string;
     /** The trigger that raised it, unless it was removed since. */
     trigger_id: number | null;
+    severity: Severity;
     title: string;
     /** The value that raised it; a device that went offline has none. */
     value: unknown;

@@ -214,6 +214,7 @@ async fn list_alarms(
             json!({
                 "device": alarm.device.name,
                 "title": alarm.title,
+                "severity": alarm.severity,
                 "value": alarm.value,
                 "started_at": alarm.started_at,
                 "cleared_at": alarm.cleared_at,
@@ -265,6 +266,9 @@ async fn list_automations(agent: &FleetAssistant) -> laravel::Result<Value> {
                 "watches": trigger.variable_id.and_then(name_of),
                 "condition": trigger.condition,
                 "threshold": trigger.threshold,
+                "back_to_normal_at": trigger.clear_threshold,
+                "fires_after_minutes": trigger.hold_minutes,
+                "severity": trigger.severity,
                 "offline_minutes": trigger.offline_minutes,
                 "enabled": trigger.enabled,
                 "condition_holds_now": trigger.firing,

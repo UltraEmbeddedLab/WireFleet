@@ -8,9 +8,10 @@ use laravel::time::ToSpan;
 
 use app::alarms::TriggerFired;
 use app::models::{
-    AlarmDelivery, Condition, DeliveryStatus, Device, Membership, Permission, Trigger, User, ValueType, Variable,
-    Workspace, WorkspaceRole,
+    Alarm, AlarmDelivery, Condition, DeliveryStatus, Device, Membership, Permission, Severity, Trigger, User,
+    ValueType, Variable, Workspace, WorkspaceRole,
 };
+use app::triggers::WatchingSince;
 use sha2::Sha256;
 
 const TOKEN: &str = "wfd_trigger-token";
@@ -83,6 +84,12 @@ async fn report(app: &Application, values: serde_json::Value) {
         .await
         .assert_ok();
     alerts_sent().await;
+}
+
+/// Lets ten minutes pass in which WireFleet runs, so it knows that a quiet device is offline.
+async fn watch_for_a_while(app: &Application) {
+    app.resolve::<WatchingSince>().await;
+    app.travel(10.minutes());
 }
 
 /// Checks devices with offline triggers, and waits until the alerts went out.
@@ -298,6 +305,7 @@ async fn value_triggers_alert_once_until_the_condition_clears(app: Application) 
 async fn offline_triggers_alert_when_devices_go_quiet(app: Application) -> laravel::Result<()> {
     let Setup { mut device, .. } = setup(WorkspaceRole::Admin).await?;
     let mail = mail::fake();
+    watch_for_a_while(&app).await;
     create!(Trigger::factory() {
         device: &device,
         offline_minutes: Some(5),
@@ -323,11 +331,194 @@ async fn offline_triggers_alert_when_devices_go_quiet(app: Application) -> larav
     report(&app, json!({ "relay": true })).await;
     check_presence(&app).await?;
     update!(device {
-        last_seen_at: Some(laravel::now().timestamp() - 10.minutes())
+        last_seen_at: Some(laravel::now().timestamp() - 9.minutes())
     })
     .await?;
     check_presence(&app).await?;
     mail.assert_sent_times::<TriggerFired>(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn devices_get_time_to_report_after_a_restart(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let Setup { mut device, .. } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    create!(Trigger::factory() {
+        device: &device,
+        offline_minutes: Some(5),
+        email: Some("alerts@example.com"),
+    })
+    .await?;
+    update!(device {
+        last_seen_at: Some(laravel::now().timestamp() - 3.hours())
+    })
+    .await?;
+
+    check_presence(&app).await?;
+    app.travel(4.minutes());
+    check_presence(&app).await?;
+    mail.assert_nothing_sent();
+
+    app.travel(1.minutes());
+    check_presence(&app).await?;
+    mail.assert_sent_times::<TriggerFired>(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_alarm_lasts_until_the_value_is_past_its_clear_threshold(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        clear_threshold: Some(json!(28.0)),
+        offline_minutes: None,
+    })
+    .await?;
+
+    for (temperature, alarms, active) in [
+        (29.0, 0, false),
+        (31.0, 1, true),
+        (29.5, 1, true),
+        (30.5, 1, true),
+        (28.0, 1, false),
+        (29.5, 1, false),
+        (31.0, 2, true),
+    ] {
+        report(&app, json!({ "temperature": temperature })).await;
+        let is_active = Alarm::query().filter(Alarm::cleared_at.is_null()).exists().await?;
+        assert_eq!(
+            (Alarm::query().count().await?, is_active),
+            (alarms, active),
+            "at {temperature}"
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_trigger_may_wait_until_its_condition_held_for_minutes(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    app.freeze_time();
+    watch_for_a_while(&app).await;
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        severity: Severity::Critical,
+        threshold: Some(json!(30.0)),
+        hold_minutes: Some(5),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+        alert_on_clear: true,
+    })
+    .await?;
+    let after = async |minutes: i64| {
+        app.travel(minutes.minutes());
+        app.tick("triggers").await?;
+        alerts_sent().await;
+        Alarm::query().count().await
+    };
+
+    report(&app, json!({ "temperature": 31 })).await;
+    assert_eq!(after(4).await?, 0);
+    report(&app, json!({ "temperature": 25 })).await;
+    assert_eq!(after(1).await?, 0, "a short peak raises nothing");
+
+    report(&app, json!({ "temperature": 32 })).await;
+    assert_eq!(after(3).await?, 0);
+    report(&app, json!({ "temperature": 33 })).await;
+    assert_eq!(after(1).await?, 0);
+    assert_eq!(after(1).await?, 1, "it counts from the first value above the limit");
+    assert_eq!(after(10).await?, 1);
+    let subject = format!(
+        "Critical: {}: {} above 30 °C for 5 minutes",
+        device.name, temperature.name
+    );
+    mail.assert_sent_where::<TriggerFired>(|sent| sent.subject() == subject);
+
+    report(&app, json!({ "temperature": 25 })).await;
+    assert!(Alarm::query().sole().await?.cleared_at.is_some());
+    mail.assert_sent_times::<TriggerFired>(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_clear_threshold_is_on_the_normal_side_of_the_limit(app: Application) -> laravel::Result<()> {
+    let Setup {
+        user,
+        workspace,
+        device,
+        temperature,
+        ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let add = |fields: &[(&'static str, &'static str)]| {
+        let mut form = vec![
+            ("variable_id", temperature.id.to_string()),
+            ("device_id", device.id.to_string()),
+        ];
+        form.extend(fields.iter().map(|(name, value)| (*name, (*value).to_owned())));
+        app.post(format!("/workspaces/{}/triggers", workspace.id))
+            .acting_as(&user)
+            .form(form)
+    };
+
+    let above = [("condition", "above"), ("threshold", "30")];
+    add(&[above[0], above[1], ("clear_threshold", "31")])
+        .await
+        .assert_invalid(&["clear_threshold"]);
+    add(&[("condition", "below"), above[1], ("clear_threshold", "29")])
+        .await
+        .assert_invalid(&["clear_threshold"]);
+    add(&[above[0], above[1], ("clear_threshold", "warm")])
+        .await
+        .assert_invalid(&["clear_threshold"]);
+    add(&[above[0], above[1], ("hold_minutes", "0"), ("severity", "loud")])
+        .await
+        .assert_invalid(&["severity"]);
+    add(&[above[0], above[1], ("hold_minutes", "0")])
+        .await
+        .assert_invalid(&["hold_minutes"]);
+    add(&[("condition", "offline"), ("offline_minutes", "1")])
+        .await
+        .assert_invalid(&["offline_minutes"]);
+    assert_eq!(Trigger::query().count().await?, 0);
+
+    add(&[
+        above[0],
+        above[1],
+        ("clear_threshold", "28.5"),
+        ("hold_minutes", "10"),
+        ("severity", "critical"),
+    ])
+    .await
+    .assert_redirect();
+    let trigger = Trigger::query().sole().await?;
+    assert_eq!(
+        (trigger.clear_threshold, trigger.hold_minutes, trigger.severity),
+        (Some(json!(28.5)), Some(10), Severity::Critical)
+    );
+
+    add(&[above[0], above[1], ("clear_threshold", ""), ("hold_minutes", "")])
+        .await
+        .assert_redirect();
+    let trigger = Trigger::query().order_by(Trigger::id.desc()).first_or_fail().await?;
+    assert_eq!(
+        (trigger.clear_threshold, trigger.hold_minutes, trigger.severity),
+        (None, None, Severity::Warning)
+    );
 
     Ok(())
 }
@@ -443,6 +634,7 @@ async fn triggers_can_alert_when_their_condition_clears(app: Application) -> lar
         join(&workspace, &member, WorkspaceRole::Member).await?;
     }
     let mail = mail::fake();
+    watch_for_a_while(&app).await;
     create!(Trigger::factory() {
         device: &device,
         variable_id: Some(temperature.id),

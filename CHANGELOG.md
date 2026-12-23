@@ -25,8 +25,10 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   among the same periods, and the CSV export can be limited to one.
 - **Alarms:** every time a trigger's condition holds is now an alarm with its own history: the value
   that raised it, how long it lasted, and whether its alerts arrived. Owners and admins acknowledge
-  the ones they take care of, and the navigation counts the rest. A trigger no longer needs an email
-  address or webhook. See [docs/automations.md](docs/automations.md#alarms).
+  the ones they take care of, and the navigation counts the rest. Triggers have a severity, may wait
+  until their condition held for some minutes, and may keep an alarm until the value is clearly back
+  to normal, so values around a limit don't raise one alarm after another. A trigger no longer needs
+  an email address or webhook. See [docs/automations.md](docs/automations.md#alarms).
 
 ### Changed
 
@@ -57,6 +59,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   longer acknowledged, so devices send them again instead of losing them.
 - A device's status turns to offline on an open page, even when nothing else changes.
 - A device's new token or certificate stays on the page when the device reports values meanwhile.
+- Restarting WireFleet no longer alerts that devices are offline before they had time to report
+  again.
 - A problem with one trigger, such as a server error while it alerts, no longer keeps the device's
   other triggers from being checked.
 - Text values with a NUL character are refused instead of causing a server error.

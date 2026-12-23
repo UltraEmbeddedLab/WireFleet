@@ -11,7 +11,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .constrained()
                 .cascade_on_delete();
             table.string("condition");
+            table.string("severity").default("warning");
             table.jsonb("threshold").nullable();
+            table.jsonb("clear_threshold").nullable();
+            table.integer("hold_minutes").nullable();
             table.integer("offline_minutes").nullable();
             table.string("email").nullable();
             table.string("webhook_url").length(2048).nullable();
@@ -19,6 +22,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.boolean("enabled").default(true);
             table.boolean("alert_on_clear").default(false);
             table.boolean("firing").default(false);
+            table.timestamp("holding_since").nullable();
             table.timestamp("fired_at").nullable();
             table.timestamps();
 

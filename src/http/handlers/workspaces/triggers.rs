@@ -9,7 +9,7 @@ use laravel::str::Uuid;
 use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::Value;
 
-use crate::models::{Condition, Device, Trigger, User, Workspace, WorkspacePolicy};
+use crate::models::{Condition, Device, Severity, Trigger, User, Workspace, WorkspacePolicy};
 use crate::{alarms, live};
 
 /// A new trigger, or the changes to one. On a change, a blank webhook URL keeps the current
@@ -17,13 +17,21 @@ use crate::{alarms, live};
 #[laravel::input]
 pub struct TriggerInput {
     condition: Condition,
+    severity: Option<Severity>,
     #[validate(required_unless(condition, "offline"))]
     variable_id: Option<u64>,
     #[validate(required_unless(condition, "offline"), max_length(1024))]
     threshold: Option<String>,
+    /// From where a value above or below the threshold is back to normal.
+    #[validate(max_length(1024))]
+    clear_threshold: Option<String>,
+    #[validate(min_value(1), max_value(1440))]
+    hold_minutes: Option<i32>,
     #[validate(required_if(condition, "offline"))]
     device_id: Option<Uuid>,
-    #[validate(required_if(condition, "offline"), min_value(1), max_value(1440))]
+    /// Devices that stay connected over MQTT without publishing are marked as seen every minute, so
+    /// they'd seem offline in between with less than two.
+    #[validate(required_if(condition, "offline"), min_value(2), max_value(1440))]
     offline_minutes: Option<i32>,
     #[validate(email, max_length(255))]
     email: Option<String>,
@@ -59,6 +67,8 @@ struct Watched {
     device_id: Uuid,
     variable_id: Option<u64>,
     threshold: Option<Value>,
+    clear_threshold: Option<Value>,
+    hold_minutes: Option<i32>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspace) -> laravel::Result<Page> {
@@ -95,7 +105,10 @@ pub async fn store(workspace: Workspace, Valid(input): Valid<TriggerInput>) -> l
         device_id: watched.device_id,
         variable_id: watched.variable_id,
         condition: input.condition,
+        severity: input.severity.unwrap_or_default(),
         threshold: watched.threshold,
+        clear_threshold: watched.clear_threshold,
+        hold_minutes: watched.hold_minutes,
         offline_minutes: input.offline_minutes.filter(|_| input.condition == Condition::Offline),
         email: input.email,
         webhook_secret: webhook_url.as_ref().map(|_| Trigger::generate_webhook_secret()),
@@ -127,7 +140,10 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
             device_id: watched.device_id,
             variable_id: watched.variable_id,
             condition: input.condition,
+            severity: input.severity.unwrap_or_default(),
             threshold: watched.threshold,
+            clear_threshold: watched.clear_threshold,
+            hold_minutes: watched.hold_minutes,
             offline_minutes: input.offline_minutes.filter(|_| input.condition == Condition::Offline),
             email: input.email,
             webhook_url,
@@ -182,6 +198,8 @@ async fn watched(workspace: &Workspace, input: &TriggerInput) -> laravel::Result
             device_id: device.id,
             variable_id: None,
             threshold: None,
+            clear_threshold: None,
+            hold_minutes: None,
         });
     }
 
@@ -201,11 +219,29 @@ async fn watched(workspace: &Workspace, input: &TriggerInput) -> laravel::Result
         errors.add("threshold", format!("Enter a {} value.", variable.value_type.label()));
         return Err(errors.into());
     };
+    let clear_threshold = match (input.condition, &input.clear_threshold) {
+        (Condition::Above | Condition::Below, Some(value)) => {
+            let value = variable.value_type.parse(value);
+            // A value that is back to normal can't meet the condition...
+            let Some(value) = value.filter(|value| !input.condition.is_met(value, &threshold)) else {
+                let side = match input.condition {
+                    Condition::Above => "at most",
+                    _ => "at least",
+                };
+                errors.add("clear_threshold", format!("Enter a number that is {side} the limit."));
+                return Err(errors.into());
+            };
+            Some(value)
+        }
+        _ => None,
+    };
 
     Ok(Watched {
         device_id: device.id,
         variable_id: Some(variable.id),
         threshold: Some(threshold),
+        clear_threshold,
+        hold_minutes: input.hold_minutes,
     })
 }
 

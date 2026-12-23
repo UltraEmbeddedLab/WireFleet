@@ -7,6 +7,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.foreign_id("workspace_id").constrained().cascade_on_delete();
             table.foreign_uuid("device_id").constrained().cascade_on_delete();
             table.foreign_id("trigger_id").nullable().constrained().null_on_delete();
+            table.string("severity").default("warning");
             table.text("title");
             table.jsonb("value").nullable();
             table.timestamp("started_at");

@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{Device, User, WorkspaceRole};
+use crate::models::{Device, Severity, User, WorkspaceRole};
 
 /// One time a trigger's condition held: from when it started until it cleared.
 #[model]
@@ -16,6 +16,8 @@ pub struct Alarm {
     pub device_id: Uuid,
     /// The trigger that raised the alarm, unless it was removed since.
     pub trigger_id: Option<u64>,
+    #[default]
+    pub severity: Severity,
     pub title: String,
     /// The value that raised the alarm; a device that went offline has none.
     pub value: Option<Value>,

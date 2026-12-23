@@ -1,7 +1,11 @@
 //! Triggers watch a variable's value, or whether a device goes quiet. A trigger raises an alarm when
-//! its condition starts to hold, and again only after the condition stopped holding in between, so
-//! a device reporting every few seconds doesn't flood anyone. `alarms` records and sends them.
+//! its condition starts to hold, or once it held for some minutes, and again only after the
+//! condition stopped holding in between, so a device reporting every few seconds doesn't flood
+//! anyone. `alarms` records and sends them.
 
+use laravel::container::singleton;
+use laravel::db;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -10,6 +14,15 @@ use tracing::error;
 
 use crate::alarms::{self, Alert, Change};
 use crate::models::{Condition, Device, Trigger, Variable};
+
+/// Since when this process watches. No device could report while WireFleet was down, so that time
+/// tells nothing about them.
+pub struct WatchingSince(Timestamp);
+
+#[singleton]
+async fn watching_since() -> laravel::Result<WatchingSince> {
+    Ok(WatchingSince(laravel::now().timestamp()))
+}
 
 /// Checks the triggers of the variables a device just reported.
 pub async fn check_values(device: &Device, readings: &[(Variable, Value)]) {
@@ -27,20 +40,30 @@ pub async fn check_values(device: &Device, readings: &[(Variable, Value)]) {
         let reported = readings
             .iter()
             .find(|(variable, _)| Some(variable.id) == trigger.variable_id);
-        let (Some((variable, value)), Some(threshold)) = (reported, &trigger.threshold) else {
+        let Some((variable, value)) = reported else {
             continue;
         };
+        let holds = trigger.holds_for(value);
+        let checked = match trigger.hold_minutes {
+            // It fires once `tick` finds that the condition held for long enough...
+            Some(_) if !trigger.firing => remember(trigger, holds).await,
+            _ => record_value(trigger, device, variable, value, holds).await,
+        };
         // One trigger's problem must not keep the others from alerting...
-        if let Err(error) = check_value(trigger, device, variable, value, threshold).await {
+        if let Err(error) = checked {
             error!(trigger = trigger.id, %error, "failed to check a trigger");
         }
     }
 }
 
-/// Checks whether devices with offline triggers went offline or came back.
-pub async fn tick() -> laravel::Result<()> {
+/// Checks every minute whether devices went offline or came back, and which conditions held for
+/// long enough.
+pub async fn tick(watching_since: Inject<WatchingSince>) -> laravel::Result<()> {
     let triggers = Trigger::query()
-        .filter(Trigger::condition.eq(Condition::Offline) & Trigger::enabled.eq(true))
+        .filter(
+            Trigger::enabled.eq(true)
+                & (Trigger::condition.eq(Condition::Offline) | Trigger::holding_since.is_not_null()),
+        )
         .get()
         .await?;
     if triggers.is_empty() {
@@ -49,13 +72,16 @@ pub async fn tick() -> laravel::Result<()> {
 
     let device_ids: Vec<Uuid> = triggers.iter().map(|trigger| trigger.device_id).collect();
     let devices = Device::query().filter(Device::id.is_in(device_ids)).get().await?;
-    let now = laravel::now().timestamp();
 
     for trigger in &triggers {
         let Some(device) = devices.iter().find(|device| device.id == trigger.device_id) else {
             continue;
         };
-        if let Err(error) = check_presence(trigger, device, now).await {
+        let checked = match trigger.condition {
+            Condition::Offline => check_presence(trigger, device, &watching_since).await,
+            _ => check_held(trigger, device, &watching_since).await,
+        };
+        if let Err(error) = checked {
             error!(trigger = trigger.id, %error, "failed to check a trigger");
         }
     }
@@ -63,17 +89,27 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn check_presence(trigger: &Trigger, device: &Device, now: Timestamp) -> laravel::Result<()> {
-    let minutes = trigger.offline_minutes.unwrap_or(1);
-    // A device that never connected has nothing to alert about yet...
-    let offline = device
-        .last_seen_at
-        .is_some_and(|seen| seen < now - i64::from(minutes).minutes());
+impl WatchingSince {
+    /// Whether something that began at `start` went on for `minutes`, all while WireFleet watched.
+    fn saw_lasting(&self, start: Timestamp, minutes: i32) -> bool {
+        start.max(self.0) <= laravel::now().timestamp() - i64::from(minutes).minutes()
+    }
+}
 
-    alarms::record(trigger, device, offline, |change| match change {
+async fn check_presence(trigger: &Trigger, device: &Device, watching_since: &WatchingSince) -> laravel::Result<()> {
+    // A device that never connected has nothing to alert about yet...
+    let (Some(last_seen_at), Some(minutes)) = (device.last_seen_at, trigger.offline_minutes) else {
+        return Ok(());
+    };
+    let is_quiet = last_seen_at < laravel::now().timestamp() - i64::from(minutes).minutes();
+    if is_quiet && !watching_since.saw_lasting(last_seen_at, minutes) {
+        return Ok(());
+    }
+
+    alarms::record(trigger, device, is_quiet, |change| match change {
         Change::Started => Alert {
             title: format!("{} is offline", device.name),
-            details: format!("{} sent nothing for {minutes} minutes.", device.name),
+            details: format!("{} sent nothing for {}.", device.name, in_minutes(minutes)),
             reported: None,
         },
         Change::Stopped => Alert {
@@ -85,27 +121,72 @@ async fn check_presence(trigger: &Trigger, device: &Device, now: Timestamp) -> l
     .await
 }
 
-async fn check_value(
+/// Raises the alarm of a trigger that waits, once its condition held for long enough. The last
+/// value a device reported counts until it reports another.
+async fn check_held(trigger: &Trigger, device: &Device, watching_since: &WatchingSince) -> laravel::Result<()> {
+    let (Some(holding_since), Some(minutes), Some(variable_id)) =
+        (trigger.holding_since, trigger.hold_minutes, trigger.variable_id)
+    else {
+        return Ok(());
+    };
+    if !watching_since.saw_lasting(holding_since, minutes) {
+        return Ok(());
+    }
+    let variable = Variable::find_or_fail(variable_id).await?;
+    let Some(value) = variable.last_value.as_ref().filter(|value| trigger.holds_for(value)) else {
+        return Ok(());
+    };
+
+    record_value(trigger, device, &variable, value, true).await
+}
+
+/// Remembers since when the condition of a trigger that waits holds.
+async fn remember(trigger: &Trigger, holds: bool) -> laravel::Result<()> {
+    if holds == trigger.holding_since.is_some() {
+        return Ok(());
+    }
+
+    db::transaction(async |_| {
+        if let Some(mut current) = trigger.lock_unchanged().await? {
+            update!(current {
+                holding_since: holds.then(|| laravel::now().timestamp())
+            })
+            .await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn record_value(
     trigger: &Trigger,
     device: &Device,
     variable: &Variable,
     value: &Value,
-    threshold: &Value,
+    holds: bool,
 ) -> laravel::Result<()> {
-    alarms::record(trigger, device, trigger.condition.is_met(value, threshold), |change| {
+    alarms::record(trigger, device, holds, |change| {
         let condition = describe(trigger.condition, change);
+        let threshold = trigger.threshold.as_ref().unwrap_or(&Value::Null);
+        let limit = with_unit(threshold, variable);
+        let held = match (change, trigger.hold_minutes) {
+            (Change::Started, Some(minutes)) => format!(" for {}", in_minutes(minutes)),
+            _ => String::new(),
+        };
         Alert {
-            title: format!(
-                "{}: {} {condition} {}",
-                device.name,
-                variable.name,
-                with_unit(threshold, variable)
-            ),
+            title: format!("{}: {} {condition} {limit}{held}", device.name, variable.name),
             details: format!("{} reported {}.", variable.name, with_unit(value, variable)),
             reported: Some((variable, value)),
         }
     })
     .await
+}
+
+fn in_minutes(minutes: i32) -> String {
+    match minutes {
+        1 => "1 minute".to_owned(),
+        minutes => format!("{minutes} minutes"),
+    }
 }
 
 fn describe(condition: Condition, change: Change) -> &'static str {

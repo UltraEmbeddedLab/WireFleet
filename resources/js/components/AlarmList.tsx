@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 import { Check, CircleAlert, CircleCheck, Clock, Mail, Webhook } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import SeverityBadge from '@/components/SeverityBadge';
 import type { Alarm, AlarmDelivery } from '@/types';
 
 interface Props {
@@ -25,7 +26,10 @@ export default function AlarmList({ alarms, canManage, ofOneDevice = false }: Pr
                             <CircleAlert className="mt-0.5 size-5 shrink-0 text-red-600" />
                         )}
                         <div className="flex min-w-0 flex-col gap-1">
-                            <p className="font-medium break-words">{alarm.title}</p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <p className="min-w-0 font-medium break-words">{alarm.title}</p>
+                                <SeverityBadge severity={alarm.severity} />
+                            </div>
                             <p className="text-sm text-zinc-500">
                                 {!ofOneDevice && (
                                     <>

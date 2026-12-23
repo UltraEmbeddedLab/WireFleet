@@ -20,7 +20,7 @@ pub use firmware::{Firmware, FirmwarePolicy, FirmwareState};
 pub use reading::Reading;
 pub use schedule::{Schedule, ScheduleFactory};
 pub use template::{Template, TemplateFactory, TemplatePolicy, TemplateVariable};
-pub use trigger::{Condition, Trigger, TriggerFactory};
+pub use trigger::{Condition, Severity, Trigger, TriggerFactory};
 pub use user::{User, UserFactory};
 pub use variable::{Permission, ValueType, Variable, VariableFactory};
 pub use widget::{Widget, WidgetFactory, WidgetKind};

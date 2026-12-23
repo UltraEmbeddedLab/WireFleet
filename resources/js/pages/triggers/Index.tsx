@@ -5,9 +5,10 @@ import { useState } from 'react';
 import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
+import SeverityBadge, { severities } from '@/components/SeverityBadge';
 import TextField from '@/components/TextField';
 import AppLayout from '@/layouts/AppLayout';
-import type { Condition, Device, SharedProps, Trigger, Variable, Workspace } from '@/types';
+import type { Condition, Device, Severity, SharedProps, Trigger, Variable, Workspace } from '@/types';
 
 interface Props {
     workspace: Workspace;
@@ -119,10 +120,13 @@ function TriggerRow({ trigger, device, variable, secret, canManage, onEdit }: Ro
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{title}</span>
+                    <SeverityBadge severity={trigger.severity} />
                     <Status trigger={trigger} />
                 </div>
                 <span className="text-sm text-zinc-500">
                     {device?.name ?? 'Device'}
+                    {trigger.clear_threshold !== null &&
+                        ` · back to normal at ${withUnit(trigger.clear_threshold, variable)}`}
                     {trigger.alert_on_clear &&
                         (trigger.condition === 'offline'
                             ? ' · also alerts when back online'
@@ -266,7 +270,10 @@ function TriggerForm({ workspace, devices, variables, trigger, onClose }: FormPr
         (variable) => condition === 'equals' || variable.value_type === 'integer' || variable.value_type === 'float',
     );
     const variable = candidates.find((candidate) => candidate.id.toString() === variableId) ?? candidates[0];
-    const threshold = trigger && trigger.variable_id === variable?.id ? asText(trigger.threshold) : undefined;
+    const kept = trigger && trigger.variable_id === variable?.id ? trigger : undefined;
+    const threshold = kept && asText(kept.threshold);
+    const comparesNumbers = condition === 'above' || condition === 'below';
+    const unit = variable?.unit ? ` (${variable.unit})` : '';
 
     return (
         <Form
@@ -322,7 +329,7 @@ function TriggerForm({ workspace, devices, variables, trigger, onClose }: FormPr
                                     label="Minutes without data"
                                     name="offline_minutes"
                                     type="number"
-                                    min={1}
+                                    min={2}
                                     max={1440}
                                     defaultValue={trigger?.offline_minutes?.toString() ?? '5'}
                                     required
@@ -361,7 +368,7 @@ function TriggerForm({ workspace, devices, variables, trigger, onClose }: FormPr
                                 ) : (
                                     <TextField
                                         key={variable?.id}
-                                        label={variable?.unit ? `Value (${variable.unit})` : 'Value'}
+                                        label={`Value${unit}`}
                                         name="threshold"
                                         type={variable?.value_type === 'string' ? 'text' : 'number'}
                                         step="any"
@@ -370,8 +377,44 @@ function TriggerForm({ workspace, devices, variables, trigger, onClose }: FormPr
                                         error={errors.threshold}
                                     />
                                 )}
+                                {comparesNumbers && (
+                                    <TextField
+                                        key={`clear-${variable?.id}`}
+                                        label={`Back to normal at (${variable?.unit ? `${variable.unit}, ` : ''}optional)`}
+                                        name="clear_threshold"
+                                        type="number"
+                                        step="any"
+                                        placeholder={
+                                            condition === 'above' ? 'A bit below the value' : 'A bit above the value'
+                                        }
+                                        defaultValue={
+                                            kept && kept.clear_threshold !== null ? asText(kept.clear_threshold) : ''
+                                        }
+                                        error={errors.clear_threshold}
+                                    />
+                                )}
+                                <TextField
+                                    label="Fires after (minutes, optional)"
+                                    name="hold_minutes"
+                                    type="number"
+                                    min={1}
+                                    max={1440}
+                                    placeholder="Right away"
+                                    defaultValue={trigger?.hold_minutes?.toString()}
+                                    error={errors.hold_minutes}
+                                />
                             </>
                         )}
+                        <SelectField
+                            label="Severity"
+                            name="severity"
+                            defaultValue={trigger?.severity ?? 'warning'}
+                            options={(Object.keys(severities) as Severity[]).map((value) => ({
+                                value,
+                                label: severities[value],
+                            }))}
+                            error={errors.severity}
+                        />
                         <TextField
                             label="Email (optional)"
                             name="email"
@@ -440,9 +483,13 @@ function describe(trigger: Trigger, device?: Device, variable?: Variable) {
         return `${device?.name ?? 'Device'} offline for ${trigger.offline_minutes} min`;
     }
 
-    const unit = variable?.unit ? ` ${variable.unit}` : '';
+    const held = trigger.hold_minutes ? ` for ${trigger.hold_minutes} min` : '';
 
-    return `${variable?.name ?? 'Variable'} ${conditions[trigger.condition].word} ${asText(trigger.threshold)}${unit}`;
+    return `${variable?.name ?? 'Variable'} ${conditions[trigger.condition].word} ${withUnit(trigger.threshold, variable)}${held}`;
+}
+
+function withUnit(value: unknown, variable?: Variable) {
+    return variable?.unit ? `${asText(value)} ${variable.unit}` : asText(value);
 }
 
 function asText(value: unknown) {
