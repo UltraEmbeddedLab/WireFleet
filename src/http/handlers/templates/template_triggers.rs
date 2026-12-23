@@ -65,6 +65,7 @@ pub async fn update(
     ));
 
     let before = Settings::of_template(&template_trigger).await?;
+    let watched_before = template_trigger.template_variable_id;
     let copies = db::transaction(async |_| {
         template.lock().await?;
         update!(template_trigger {
@@ -82,7 +83,7 @@ pub async fn update(
         })
         .await?;
 
-        template_triggers::update_copies(&template_trigger).await
+        template_triggers::update_copies(&template_trigger, watched_before).await
     })
     .await?;
     live::workspace_changed(workspace.id).await;

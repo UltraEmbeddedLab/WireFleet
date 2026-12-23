@@ -76,7 +76,8 @@ pub struct History {
 }
 
 impl History {
-    /// The history of number variables until now. Steps without a reading are left out.
+    /// The history of number variables until now. Steps without a reading are left out, and a
+    /// variable without any has an empty series.
     pub async fn of(variable_ids: &[u64], period: Period) -> laravel::Result<Self> {
         let step_seconds = period.step_seconds();
         let mut history = Self {
@@ -84,7 +85,7 @@ impl History {
             from: period.start(),
             to: laravel::now().timestamp(),
             step_seconds,
-            series: HashMap::new(),
+            series: variable_ids.iter().map(|id| (*id, Vec::new())).collect(),
         };
         if variable_ids.is_empty() {
             return Ok(history);

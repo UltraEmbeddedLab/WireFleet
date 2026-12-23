@@ -78,7 +78,8 @@ add them yourself, then pick it when you add a device. Each device still gets it
 - A trigger added to a template is added to every device made from it that has the variable it
   watches, with the same type. Each device has its own, which fires and can be paused on its own.
 - Changing a template's trigger changes it on all of its devices, and removing it removes it from them,
-  which ends the alarms it raised. A trigger someone edited on a device no longer follows the template.
+  which ends the alarms it raised. When it watches another variable from then on, the devices that
+  have that one keep or get it. A trigger someone edited on a device no longer follows the template.
 - A webhook of a template's trigger has one signing secret for all of its devices.
 - A variable removed from a template, or a deleted template, leaves the devices' variables, readings
   and triggers in place.

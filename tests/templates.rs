@@ -463,6 +463,14 @@ async fn devices_follow_changes_to_the_triggers_of_their_template(app: Applicati
     );
     assert!(triggers_of(&paused).await?.is_empty());
 
+    // ...or watch what it lacked before, so it gets the trigger then...
+    fleet.change(&app, &trigger, fleet.above("35")).await;
+    assert_eq!(copy(&paused).await?.threshold, Some(json!(35.0)));
+    assert_eq!(triggers_of(&firing).await?.len(), 1);
+    let own = triggers_of(&edited).await?;
+    assert_eq!(own.len(), 1, "a device keeps the trigger someone edited on it");
+    assert_eq!(own[0].template_trigger_id, None);
+
     let offline = [
         ("condition", "offline".to_owned()),
         ("offline_minutes", "10".to_owned()),

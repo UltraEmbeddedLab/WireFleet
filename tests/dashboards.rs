@@ -310,7 +310,9 @@ async fn anyone_with_the_link_sees_a_shared_dashboard(app: Application) -> larav
         .missing("widgets.0.variable.desired_value")
         .missing("widgets.0.variable.device_id")
         .missing("widgets.0.variable.key")
-        .equals("history.period", "24h");
+        .equals("history.period", "24h")
+        // The page asks more often until it has the history of each chart, also of an empty one...
+        .has_count(&format!("history.series.{}", temperature.id), 0);
     for secret in [&device.name, &device.id.to_string(), &workspace.name] {
         assert!(!visit.text().contains(secret), "visitors see {secret}");
     }
