@@ -37,8 +37,9 @@ pub struct TemplateVariable {
 }
 
 impl TemplateVariable {
-    /// Gives a device this variable, unless it already has one with the same key.
-    pub async fn add_to(&self, device: &Device) -> laravel::Result<()> {
+    /// Gives a device this variable, unless it already has one with the same key. Returns whether it
+    /// did.
+    pub async fn add_to(&self, device: &Device) -> laravel::Result<bool> {
         let exists = device.variables().filter(Variable::key.eq(&self.key)).count().await? > 0;
         if !exists {
             create!(device.variables() {
@@ -51,7 +52,7 @@ impl TemplateVariable {
             .await?;
         }
 
-        Ok(())
+        Ok(!exists)
     }
 }
 

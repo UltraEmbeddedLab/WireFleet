@@ -43,13 +43,16 @@ pub async fn store(
         .filter(Device::template_id.eq(Some(template.id)))
         .get()
         .await?;
+    let mut added = 0;
     for device in &devices {
-        variable.add_to(device).await?;
+        if variable.add_to(device).await? {
+            added += 1;
+        }
     }
+    let total = devices.len();
     let details = format!(
-        "Added the variable {}, also to its {} devices",
-        variable.name,
-        devices.len()
+        "Added the variable {}, also to {added} of its {total} devices",
+        variable.name
     );
     audit::record(
         &user,

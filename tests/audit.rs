@@ -1,6 +1,6 @@
 use laravel::Enum;
 use laravel::http::client::Attachment;
-use laravel::model::{create, joined};
+use laravel::model::{create, joined, update};
 use laravel::storage;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
@@ -203,6 +203,17 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
 
     post(at("templates"), &[("name", "Pump house")]).await;
     let template = Template::query().sole().await?;
+    let mut from_template = device.clone();
+    update!(from_template {
+        template_id: Some(template.id)
+    })
+    .await?;
+    let has_level = create!(Device::factory() {
+        workspace: &workspace,
+        template_id: Some(template.id),
+    })
+    .await?;
+    create!(Variable::factory() { device: &has_level, key: "level" }).await?;
     let level = [
         ("name", "Level"),
         ("key", "level"),
@@ -218,7 +229,7 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
         (
             Action::TemplateChanged,
             "Pump house",
-            "Added the variable Level, also to its 0 devices",
+            "Added the variable Level, also to 1 of its 2 devices",
         ),
         (Action::TemplateChanged, "Pump house", "Removed the variable Level"),
         (Action::TemplateRemoved, "Pump house", ""),

@@ -154,10 +154,26 @@ pub async fn end(trigger_ids: Vec<u64>) -> laravel::Result<()> {
         .holding_since(None::<Timestamp>)
         .await?;
     let raised_by: Vec<Option<u64>> = trigger_ids.into_iter().map(Some).collect();
-    Alarm::query()
+    let active = Alarm::query()
         .filter(Alarm::trigger_id.is_in(raised_by) & Alarm::cleared_at.is_null())
+        .get()
+        .await?;
+    if active.is_empty() {
+        return Ok(());
+    }
+
+    let ended: Vec<u64> = active.iter().map(|alarm| alarm.id).collect();
+    Alarm::query()
+        .filter(Alarm::id.is_in(ended.clone()))
         .update()
         .cleared_at(Some(laravel::now().timestamp()))
+        .await?;
+    // An alert that comes later would tell about an alarm that never clears for its receiver...
+    AlarmDelivery::query()
+        .filter(AlarmDelivery::alarm_id.is_in(ended) & AlarmDelivery::status.eq(DeliveryStatus::Pending))
+        .update()
+        .status(DeliveryStatus::Failed)
+        .last_error(Some("The trigger was changed, paused or removed.".to_owned()))
         .await?;
 
     Ok(())
@@ -378,16 +394,17 @@ async fn attempt(mut delivery: AlarmDelivery) -> laravel::Result<()> {
         reason = failure.reason,
         "could not send an alert"
     );
-    update!(delivery {
-        attempts,
-        status: match retry_after {
+    // The alarm may have ended with its trigger in the meantime, and then there is no next attempt...
+    AlarmDelivery::query()
+        .filter(AlarmDelivery::id.eq(delivery.id) & AlarmDelivery::status.eq(DeliveryStatus::Pending))
+        .update()
+        .status(match retry_after {
             Some(_) => DeliveryStatus::Pending,
             None => DeliveryStatus::Failed,
-        },
-        last_error: Some(failure.reason.to_owned()),
-        next_attempt_at: now + retry_after.copied().unwrap_or_default().minutes(),
-    })
-    .await?;
+        })
+        .last_error(Some(failure.reason.to_owned()))
+        .next_attempt_at(now + retry_after.copied().unwrap_or_default().minutes())
+        .await?;
     live::announce(alarm.workspace_id, alarm.device_id).await;
 
     Ok(())

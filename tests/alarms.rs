@@ -243,7 +243,7 @@ async fn an_alert_cut_off_by_a_restart_goes_out_later(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn alerts_of_a_paused_trigger_are_not_sent_again(app: Application) -> laravel::Result<()> {
+async fn alerts_of_an_alarm_that_ended_with_a_pause_are_not_sent_again(app: Application) -> laravel::Result<()> {
     app.freeze_time();
     let setup = setup(WorkspaceRole::Admin).await?;
     let trigger = too_warm(&setup, Some(WEBHOOK)).await?;
@@ -251,18 +251,23 @@ async fn alerts_of_a_paused_trigger_are_not_sent_again(app: Application) -> lara
 
     report(&app, 31.5).await;
     attempted(&http, 1).await?;
-    app.put(format!("/triggers/{}/activation", trigger.id))
-        .acting_as(&setup.user)
-        .form([("enabled", "0")])
-        .await
-        .assert_redirect();
+    for enabled in ["0", "1"] {
+        app.put(format!("/triggers/{}/activation", trigger.id))
+            .acting_as(&setup.user)
+            .form([("enabled", enabled)])
+            .await
+            .assert_redirect();
+    }
     app.travel(1.minutes());
     app.tick("alerts").await?;
 
     http.assert_sent_count(1);
     let delivery = AlarmDelivery::query().sole().await?;
     assert_eq!(delivery.status, DeliveryStatus::Failed);
-    assert_eq!(delivery.last_error.as_deref(), Some("The trigger was paused."));
+    assert_eq!(
+        delivery.last_error.as_deref(),
+        Some("The trigger was changed, paused or removed.")
+    );
 
     Ok(())
 }
