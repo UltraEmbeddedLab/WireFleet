@@ -98,7 +98,8 @@ impl ValueType {
         match self {
             ValueType::Boolean => value.is_boolean(),
             ValueType::Integer => value.is_i64() || value.is_u64(),
-            ValueType::Float => value.is_number(),
+            // Numbers next to the largest ones can't be read back from the database...
+            ValueType::Float => value.as_f64().is_some_and(|number| number.abs() <= 1e300),
             // PostgreSQL can't store the NUL character...
             ValueType::String => value
                 .as_str()

@@ -53,7 +53,7 @@ export default function WidgetCard({ widget, history, canManage }: Props) {
             {widget.kind === 'chart' && (
                 <LineChart
                     label={title}
-                    unit={variable.unit}
+                    variable={variable}
                     history={history}
                     steps={history.series[variable.id] ?? []}
                 />

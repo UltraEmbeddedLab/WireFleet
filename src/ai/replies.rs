@@ -4,11 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use laravel::ai::{Agent, Decisions, Event, Stream};
+use laravel::ai::{Agent, Decisions, Event, Response, StoppedBy, Stream};
 use laravel::cache;
-use laravel::http::sse::{self, EventStream};
+use laravel::http::ClientGone;
+use laravel::http::sse::{self, EventStream, Sender};
 use laravel::prelude::*;
 use laravel::stream::StreamExt;
+use laravel::task;
 use serde_json::{Value, json};
 
 use crate::ai::agents::FleetAssistant;
@@ -27,39 +29,68 @@ pub enum Input {
 /// Answers a member's input. One conversation answers one input at a time, so a command approved
 /// in two tabs is sent once. Leaving the page stops the reply.
 pub fn stream(conversation: Conversation, assistant: FleetAssistant, input: Input) -> EventStream {
-    EventStream::channel(async move |sender| {
-        let answer = async || {
-            let mut events = match start(&conversation, assistant, input).await? {
-                Ok(events) => events,
-                Err(problem) => return sender.send(event("failed", json!({ "message": problem }))).await,
-            };
-            while let Some(next) = events.next().await {
-                match next? {
-                    Event::TextDelta { delta, .. } => sender.send(event("text", json!({ "delta": delta }))).await?,
-                    Event::ToolCall(call) => sender.send(event("tool", json!({ "name": call.name }))).await?,
-                    _ => {}
-                }
+    EventStream::channel(async move |sender| match input {
+        Input::Message(_) => answer(&conversation, assistant, input, &sender).await,
+        // Laravel drops this closure once the member leaves, which must not happen between sending
+        // the commands they approved and storing that they were sent. A task in the background
+        // notices only when it tells them something, and it has nothing to tell before that...
+        Input::Decision { .. } => task::background(async move {
+            match answer(&conversation, assistant, input, &sender).await {
+                Err(error) if error.is::<ClientGone>() => Ok(()),
+                outcome => outcome,
             }
-
-            Ok(())
-        };
-
-        // Longer than the assistant may take, so the lock never ends before the reply does...
-        let lock = cache::lock(&format!("conversation:{}", conversation.id), 3.minutes())?;
-        match lock.get(answer).await {
-            Ok(Some(())) => Ok(()),
-            Ok(None) => {
-                let problem = "The assistant is still answering in this conversation.";
-                sender.send(event("failed", json!({ "message": problem }))).await
-            }
-            Err(error) => {
-                let problem = "The assistant couldn't finish its answer. Try again in a moment.";
-                sender.send(event("failed", json!({ "message": problem }))).await?;
-                Err(error)
-            }
-        }
+        }),
     })
     .without_end_event()
+}
+
+async fn answer(
+    conversation: &Conversation,
+    assistant: FleetAssistant,
+    input: Input,
+    sender: &Sender,
+) -> laravel::Result<()> {
+    let reply = async || {
+        let mut events = match start(conversation, assistant, input).await? {
+            Ok(events) => events,
+            Err(problem) => return sender.send(failed(problem)).await,
+        };
+        while let Some(next) = events.next().await {
+            match next? {
+                Event::TextDelta { delta, .. } => sender.send(event("text", json!({ "delta": delta }))).await?,
+                Event::ToolCall(call) => sender.send(event("tool", json!({ "name": call.name }))).await?,
+                Event::Finished(response) if ran_out(&response) => {
+                    let problem = "The assistant looked up a lot without getting to an answer. \
+                                   Ask about fewer devices or a shorter period.";
+                    sender.send(failed(problem)).await?;
+                }
+                _ => {}
+            }
+        }
+
+        Ok(())
+    };
+
+    // Longer than the assistant may take, so the lock never ends before the reply does...
+    let lock = cache::lock(&format!("conversation:{}", conversation.id), 3.minutes())?;
+    match lock.get(reply).await {
+        Ok(Some(())) => Ok(()),
+        Ok(None) => {
+            let problem = "The assistant is still answering in this conversation.";
+            sender.send(failed(problem)).await
+        }
+        Err(error) => {
+            let problem = "The assistant couldn't finish its answer. Try again in a moment.";
+            sender.send(failed(problem)).await?;
+            Err(error)
+        }
+    }
+}
+
+/// Whether the assistant used up its steps or tokens while it was still looking things up.
+fn ran_out(response: &Response) -> bool {
+    matches!(response.stopped_by, StoppedBy::MaxSteps | StoppedBy::StopCondition)
+        && response.steps.last().is_some_and(|step| !step.tool_results.is_empty())
 }
 
 /// Starts the assistant's reply, or says why it can't.
@@ -97,6 +128,10 @@ async fn start(
     };
 
     Ok(Ok(reply.stream()))
+}
+
+fn failed(problem: &str) -> sse::Event {
+    event("failed", json!({ "message": problem }))
 }
 
 fn event(name: &str, data: Value) -> sse::Event {

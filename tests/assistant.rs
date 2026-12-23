@@ -1,10 +1,14 @@
 use laravel::ai::{Agent, Reply};
 use laravel::cache;
 use laravel::model::{create, joined, update};
+use laravel::prelude::IntoResponse;
+use laravel::task;
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::Value;
 
 use app::ai::agents::FleetAssistant;
+use app::ai::replies::{self, Input};
 use app::models::{
     CallState, Conversation, ConversationMessage, Device, Membership, Permission, Reading, Trigger, User, ValueType,
     Variable, Workspace, WorkspaceRole,
@@ -267,6 +271,60 @@ async fn commands_wait_for_an_approval_and_are_sent_once(app: Application) -> la
     assert!(again.contains("already decided"), "{again}");
     let turns = conversation.turns(&setup.workspace).await?;
     assert_eq!(turns[1].calls[0].state, CallState::Done);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn leaving_the_page_never_hides_that_a_command_was_sent(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Admin).await?;
+    let _fake = FleetAssistant::fake()
+        .script([switch_on(&setup.relay)])
+        .prevent_stray_prompts();
+    let conversation = Conversation::start(&setup.user, &setup.workspace, "Relay").await?;
+    let command = propose_command(&app, &setup, &conversation).await?;
+
+    let assistant = FleetAssistant {
+        user: setup.user.clone(),
+        workspace: setup.workspace.clone(),
+        timezone: "UTC".to_owned(),
+    };
+    let decision = Input::Decision {
+        commands: [command].into(),
+        approved: true,
+    };
+    let response = replies::stream(conversation.clone(), assistant, decision).into_response();
+    task::sleep(1.milliseconds()).await;
+    drop(response);
+
+    for _ in 0..200 {
+        if conversation.waiting_calls().await?.is_empty() {
+            break;
+        }
+        task::sleep(10.milliseconds()).await;
+    }
+    let relay = Variable::find_or_fail(setup.relay.id).await?;
+    assert_eq!(relay.desired_value, Some(json!(true)));
+    let turns = conversation.turns(&setup.workspace).await?;
+    assert_eq!(turns[1].calls[0].state, CallState::Done);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn running_out_of_steps_is_told(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Member).await?;
+    let _fake = FleetAssistant::fake()
+        .script((0..8).map(|_| Reply::call("find_devices", json!({}))))
+        .prevent_stray_prompts();
+    let conversation = Conversation::start(&setup.user, &setup.workspace, "Devices").await?;
+
+    let reply = ask(&app, &setup.user, &conversation, "Which devices are there?").await;
+
+    assert!(
+        reply.contains("event: failed") && reply.contains("without getting to an answer"),
+        "{reply}"
+    );
 
     Ok(())
 }

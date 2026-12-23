@@ -39,38 +39,69 @@ export function useLiveUpdates(workspaceId: number, only: string[], { devices, s
         });
         const resume = () => reloaders.forEach((reloader) => reloader.resume());
         document.addEventListener('visibilitychange', resume);
+        const visits = [
+            router.on('start', ({ detail: { visit } }) => {
+                if (!visit.async) reloaders.forEach((reloader) => reloader.visit(true));
+            }),
+            router.on('finish', ({ detail: { visit } }) => {
+                if (!visit.async) reloaders.forEach((reloader) => reloader.visit(false));
+            }),
+        ];
 
         return () => {
             source.close();
+            visits.forEach((unsubscribe) => unsubscribe());
             document.removeEventListener('visibilitychange', resume);
             reloaders.forEach((reloader) => reloader.stop());
         };
     }, [workspaceId, deviceIds, quickProps, slowProps]);
 }
 
-/** Reloads props after changes, waiting at least `interval` between two reloads. */
+/** Reloads props after changes, one reload at a time and at least `interval` after the last one. */
 function reloader(props: string, interval: number) {
     let timer: number | undefined;
     let reloadedAt = -Infinity;
     let stale = false;
+    let visiting = false;
+    let running: { cancel: () => void } | null = null;
 
     const reload = () => {
         timer = undefined;
+        if (document.hidden || visiting) return;
+        stale = false;
         reloadedAt = Date.now();
-        router.reload({ only: props.split(',') });
+        router.reload({
+            only: props.split(','),
+            onCancelToken: (token) => (running = token),
+            onFinish: () => {
+                running = null;
+                schedule();
+            },
+        });
     };
-    const changed = () => {
-        if (props === '') return;
-        stale = document.hidden;
-        if (stale) return;
+    const schedule = () => {
+        if (!stale || document.hidden || visiting || running) return;
         timer ??= window.setTimeout(reload, Math.max(COALESCE_MS, reloadedAt + interval - Date.now()));
     };
 
     return {
-        changed,
-        resume: () => {
-            if (stale) changed();
+        changed: () => {
+            stale = props !== '';
+            schedule();
         },
-        stop: () => window.clearTimeout(timer),
+        resume: schedule,
+        /** What a visit brings must not be replaced by a reload of what the page showed before it. */
+        visit: (started: boolean) => {
+            visiting = started;
+            if (started && running) {
+                stale = true;
+                running.cancel();
+            }
+            schedule();
+        },
+        stop: () => {
+            stale = false;
+            window.clearTimeout(timer);
+        },
     };
 }

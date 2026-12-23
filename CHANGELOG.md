@@ -51,6 +51,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - A device's status turns to offline on an open page, even when nothing else changes.
 - A device's new token or certificate stays on the page when the device reports values meanwhile.
 - Text values with a NUL character are refused instead of causing a server error.
+- Float values beyond ±1e300 are refused. The database couldn't return the largest ones, which broke
+  every page that shows the device.
 
 ## [0.1.0] - 2026-12-09
 

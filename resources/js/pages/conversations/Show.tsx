@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 
 import PrimaryButton from '@/components/PrimaryButton';
 import { displayValue } from '@/components/widgets/WidgetCard';
-import { explain, request, useAssistant, type ReplyPart } from '@/hooks/useAssistant';
+import { request, useAssistant, type Ending, type ReplyPart } from '@/hooks/useAssistant';
 import AppLayout from '@/layouts/AppLayout';
 import { providerName } from '@/lib/providers';
 import type { Conversation, ConversationTurn, ToolCall, Workspace } from '@/types';
@@ -39,24 +39,27 @@ const activities: Record<string, string> = {
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export default function Show({ workspace, conversation, conversations, turns, provider, canCommand }: Props) {
-    const { reply, send, stop, clear } = useAssistant();
+    const { reply, send, stop, settle } = useAssistant();
     const [sent, setSent] = useState<string | null>(null);
     const [draft, setDraft] = useState('');
-    const [problem, setProblem] = useState<string | null>(null);
     const end = useRef<HTMLDivElement>(null);
 
     const busy = sent !== null || (reply?.running ?? false);
     const waiting = turns.at(-1)?.calls.filter((call) => call.state === 'waiting') ?? [];
 
-    useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [turns, reply, sent]);
+    useEffect(() => {
+        // Newer browsers return a promise, which React would take for a cleanup function...
+        end.current?.scrollIntoView({ block: 'end' });
+    }, [turns, reply, sent]);
 
-    /** Shows the stored conversation in place of the reply, which stays only when it ended early. */
-    const finish = (id: string, complete: boolean) => {
+    /** Shows the stored conversation in place of the reply. */
+    const show = (id: string, ending: Ending, onStored?: (turns: ConversationTurn[]) => void) => {
         const options = {
             preserveScroll: true,
+            onSuccess: (page: { props: object }) => onStored?.((page.props as Props).turns),
             onFinish: () => {
                 setSent(null);
-                if (complete) clear();
+                settle(ending);
             },
         };
         if (conversation?.id === id) router.reload({ only: ['turns', 'conversations'], ...options });
@@ -67,34 +70,39 @@ export default function Show({ workspace, conversation, conversations, turns, pr
         if (busy || message.trim() === '') return;
         setSent(message);
         setDraft('');
-        setProblem(null);
-        clear();
 
         let id = conversation?.id;
-        if (!id) {
-            const created = await request(`/workspaces/${workspace.id}/conversations`, 'POST', { message }).catch(
-                () => null,
-            );
-            if (!created?.ok) {
-                setProblem(created ? await explain(created) : "The assistant couldn't be reached. Try again.");
-                setDraft(message);
-                setSent(null);
-                return;
+        const ending = await send('POST', { message, timezone }, async (signal) => {
+            if (!id) {
+                const url = `/workspaces/${workspace.id}/conversations`;
+                const created = await request(url, 'POST', { message }, signal);
+                ({ id } = (await created.json()) as { id: string });
             }
-            id = ((await created.json()) as { id: string }).id;
-        }
+            return `/conversations/${id}/messages`;
+        });
+        if (ending === 'left') return;
 
-        finish(id, await send(`/conversations/${id}/messages`, 'POST', { message, timezone }));
+        // A message that never got stored goes back to where it was typed...
+        const giveBack = () => setDraft((draft) => draft || message);
+        if (!id) {
+            setSent(null);
+            giveBack();
+            return;
+        }
+        const previous = lastQuestion(turns)?.id;
+        show(id, ending, (turns) => {
+            const last = lastQuestion(turns);
+            if (last?.id === previous || last?.text !== message) giveBack();
+        });
     };
 
     const decide = async (approved: boolean) => {
         if (busy || !conversation) return;
         const commands = waiting.map((call) => call.id);
+        const url = `/conversations/${conversation.id}/decision`;
+        const ending = await send('PUT', { commands, approved, timezone }, () => url);
 
-        finish(
-            conversation.id,
-            await send(`/conversations/${conversation.id}/decision`, 'PUT', { commands, approved, timezone }),
-        );
+        if (ending !== 'left') show(conversation.id, ending);
     };
 
     return (
@@ -156,10 +164,10 @@ export default function Show({ workspace, conversation, conversations, turns, pr
                                 {reply.running && <Thinking />}
                             </Answer>
                         )}
-                        {(problem ?? reply?.problem) && (
+                        {reply?.problem && (
                             <p role="alert" className="flex items-start gap-2 text-sm text-red-700">
                                 <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                                {problem ?? reply?.problem}
+                                {reply.problem}
                             </p>
                         )}
                         <div ref={end} />
@@ -168,7 +176,7 @@ export default function Show({ workspace, conversation, conversations, turns, pr
                         draft={draft}
                         onChange={setDraft}
                         onSend={() => void ask(draft)}
-                        onStop={stop}
+                        onStop={() => stop()}
                         busy={busy}
                     />
                     <p className="px-6 pb-4 text-xs text-zinc-500">
@@ -408,6 +416,7 @@ function History({ conversations, current }: { conversations: Conversation[]; cu
                             href={`/conversations/${conversation.id}`}
                             method="delete"
                             as="button"
+                            preserveState={false}
                             className="rounded-md p-2 text-zinc-500 opacity-0 transition group-hover:opacity-100 hover:text-red-700 focus-visible:opacity-100"
                             aria-label={`Delete “${conversation.title}”`}
                             title="Delete"
@@ -419,6 +428,10 @@ function History({ conversations, current }: { conversations: Conversation[]; cu
             </ul>
         </nav>
     );
+}
+
+function lastQuestion(turns: ConversationTurn[]) {
+    return turns.filter((turn) => turn.from_member).at(-1);
 }
 
 function describe(call: ToolCall) {

@@ -95,7 +95,7 @@ impl History {
         let steps: Vec<Step> = db::query!(
             "SELECT variable_id,
                     date_bin({step_seconds} * interval '1 second', recorded_at, '2000-01-01') AS at,
-                    avg(value::float8) AS average,
+                    avg(value::numeric)::float8 AS average,
                     min(value::float8) AS lowest,
                     max(value::float8) AS highest,
                     count(*) AS readings
@@ -140,9 +140,8 @@ impl Summary {
         Some(Self {
             average: steps
                 .iter()
-                .map(|step| step.average * step.readings as f64)
-                .sum::<f64>()
-                / readings as f64,
+                .map(|step| step.average * (step.readings as f64 / readings as f64))
+                .sum(),
             lowest: steps.iter().map(|step| step.lowest).fold(f64::INFINITY, f64::min),
             highest: steps.iter().map(|step| step.highest).fold(f64::NEG_INFINITY, f64::max),
             readings,

@@ -9,7 +9,8 @@ const TIME_STEPS = [
 
 /** Round numbers that cover everything from `min` to `max`, for a value axis. */
 export function valueTicks(min: number, max: number): number[] {
-    if (min === max) {
+    // Closer than what sets rounding errors apart from values counts as flat too...
+    if (max - min <= Math.max(Math.abs(min), Math.abs(max)) * 1e-12) {
         const pad = Math.abs(min) * 0.1 || 1;
         [min, max] = [min - pad, max + pad];
     }
@@ -18,11 +19,12 @@ export function valueTicks(min: number, max: number): number[] {
     const magnitude = 10 ** Math.floor(Math.log10(rough));
     const step =
         [1, 2, 2.5, 5, 10].map((factor) => factor * magnitude).find((candidate) => candidate >= rough) ?? rough;
+    const decimals = Math.min(Math.max(1 - Math.floor(Math.log10(step)), 0), 100);
     const first = Math.floor(min / step);
     // A little slack, so rounding errors don't add a tick above a maximum that is one itself...
     const last = Math.max(Math.ceil(max / step - 1e-9), first + 1);
 
-    return Array.from({ length: last - first + 1 }, (_, index) => Number(((first + index) * step).toPrecision(12)));
+    return Array.from({ length: last - first + 1 }, (_, index) => Number(((first + index) * step).toFixed(decimals)));
 }
 
 /** About `count` round local times between two times, for a time axis: whole days beyond one day. */

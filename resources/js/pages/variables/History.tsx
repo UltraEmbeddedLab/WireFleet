@@ -66,7 +66,7 @@ export default function History({ workspace, device, variable, history, summary,
                 <section aria-label="Chart" className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs">
                     <LineChart
                         label={variable.name}
-                        unit={variable.unit}
+                        variable={variable}
                         history={history}
                         steps={history.series[variable.id] ?? []}
                         height={320}

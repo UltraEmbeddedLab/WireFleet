@@ -90,6 +90,24 @@ async fn every_reading_of_the_period_counts(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
+async fn an_absurd_reading_doesnt_break_the_history(app: Application) -> laravel::Result<()> {
+    app.travel_to(NOW.parse::<Timestamp>()?);
+    let Setup { temperature, .. } = setup().await?;
+    let now = laravel::now().timestamp();
+    for value in [json!(20), json!(-1e300), json!(1e300), json!(1e300)] {
+        report(&temperature, value, now).await?;
+    }
+
+    let history = History::of(&[temperature.id], Period::Day).await?;
+    let summary = Summary::of(&history.series[&temperature.id]).expect("readings");
+
+    assert_eq!((summary.lowest, summary.highest), (-1e300, 1e300));
+    assert!((summary.average / 2.5e299 - 1.0).abs() < 1e-9);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_history_page_shows_the_chosen_period(app: Application) -> laravel::Result<()> {
     app.travel_to(NOW.parse::<Timestamp>()?);
     let Setup { user, temperature, .. } = setup().await?;

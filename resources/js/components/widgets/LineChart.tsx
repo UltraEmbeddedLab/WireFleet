@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 
 import { timeTicks, valueTicks } from '@/lib/ticks';
-import type { History, HistoryStep } from '@/types';
+import type { History, HistoryStep, Variable } from '@/types';
 
 interface Props {
     label: string;
-    unit: string | null;
+    variable: Variable;
     history: History;
     steps: HistoryStep[];
     height?: number;
@@ -21,8 +21,11 @@ interface Point {
 const PADDING = { top: 12, right: 56, bottom: 24, left: 48 };
 const DAY = 24 * 60 * 60 * 1000;
 
-/** The average of each step as a line, over a band from its lowest to its highest reading. */
-export default function LineChart({ label, unit, history, steps, height = 180 }: Props) {
+/**
+ * The average of each step as a line, over a band from its lowest to its highest reading. The dot
+ * is the latest reading, which a step's average may be far from.
+ */
+export default function LineChart({ label, variable, history, steps, height = 180 }: Props) {
     const container = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(0);
     const [hovered, setHovered] = useState<number | null>(null);
@@ -51,19 +54,22 @@ export default function LineChart({ label, unit, history, steps, height = 180 }:
         );
     }
 
-    const last = points[points.length - 1];
-    const lastLabel = withUnit(last.average, unit);
-    const right = Math.max(PADDING.right, lastLabel.length * 7 + 18);
-    const plotWidth = Math.max(width - PADDING.left - right, 1);
-    const plotHeight = height - PADDING.top - PADDING.bottom;
+    const { unit } = variable;
+    const latest = latestOf(variable, points, to);
+    const latestLabel = withUnit(latest.value, unit);
     const values = valueTicks(
-        Math.min(...points.map((point) => point.lowest)),
-        Math.max(...points.map((point) => point.highest)),
+        Math.min(latest.value, ...points.map((point) => point.lowest)),
+        Math.max(latest.value, ...points.map((point) => point.highest)),
     );
     const [low, high] = [values[0], values[values.length - 1]];
+    const labels = values.map((value) => formatTick(value, values[1] - values[0]));
+    const left = Math.max(PADDING.left, ...labels.map((text) => text.length * 6.5 + 14));
+    const right = Math.max(PADDING.right, latestLabel.length * 7 + 18);
+    const plotWidth = Math.max(width - left - right, 1);
+    const plotHeight = height - PADDING.top - PADDING.bottom;
     const times = timeTicks(from, to, Math.max(Math.floor(plotWidth / 80), 2));
 
-    const x = (time: number) => PADDING.left + ((time - from) / (to - from)) * plotWidth;
+    const x = (time: number) => left + ((time - from) / (to - from)) * plotWidth;
     const y = (value: number) => PADDING.top + plotHeight - ((value - low) / (high - low)) * plotHeight;
     const path = (line: [number, number][]) =>
         line.map(([time, value], index) => `${index === 0 ? 'M' : 'L'}${x(time)},${y(value)}`).join(' ');
@@ -87,29 +93,29 @@ export default function LineChart({ label, unit, history, steps, height = 180 }:
                     width={width}
                     height={height}
                     role="img"
-                    aria-label={`${label} from ${formatMoment(from)} to ${formatMoment(to)}, now ${lastLabel}`}
+                    aria-label={`${label} from ${formatMoment(from)} to ${formatMoment(to)}, now ${latestLabel}`}
                     onPointerMove={track}
                     onPointerLeave={() => setHovered(null)}
                     className="touch-pan-y"
                 >
-                    {values.map((value) => (
+                    {values.map((value, index) => (
                         <g key={value}>
                             <line
-                                x1={PADDING.left}
-                                x2={PADDING.left + plotWidth}
+                                x1={left}
+                                x2={left + plotWidth}
                                 y1={y(value)}
                                 y2={y(value)}
                                 className="stroke-zinc-200"
                                 strokeWidth={1}
                             />
                             <text
-                                x={PADDING.left - 8}
+                                x={left - 8}
                                 y={y(value)}
                                 dy="0.32em"
                                 textAnchor="end"
                                 className="fill-zinc-500 text-[11px] tabular-nums"
                             >
-                                {formatTick(value, values[1] - values[0])}
+                                {labels[index]}
                             </text>
                         </g>
                     ))}
@@ -147,20 +153,20 @@ export default function LineChart({ label, unit, history, steps, height = 180 }:
                         </g>
                     ))}
                     <circle
-                        cx={x(last.time)}
-                        cy={y(last.average)}
+                        cx={x(latest.time)}
+                        cy={y(latest.value)}
                         r={4}
                         fill="#059669"
                         stroke="white"
                         strokeWidth={2}
                     />
                     <text
-                        x={x(last.time) + 10}
-                        y={y(last.average)}
+                        x={x(latest.time) + 10}
+                        y={y(latest.value)}
                         dy="0.32em"
                         className="fill-zinc-900 text-xs font-semibold"
                     >
-                        {lastLabel}
+                        {latestLabel}
                     </text>
                     {active && (
                         <g>
@@ -241,6 +247,16 @@ function toPoints(steps: HistoryStep[], history: History): Point[] {
         ...step,
         time: Math.min(Math.max(Date.parse(step.at) + history.step_seconds * 500, from), to),
     }));
+}
+
+/** The variable's latest reading, which may be newer than the history. */
+function latestOf(variable: Variable, points: Point[], to: number): { time: number; value: number } {
+    const last = points[points.length - 1];
+    if (typeof variable.last_value !== 'number' || !variable.last_value_at) {
+        return { time: last.time, value: last.average };
+    }
+
+    return { time: Math.min(Date.parse(variable.last_value_at), to), value: variable.last_value };
 }
 
 /** Breaks the line where readings are missing: where they are much further apart than usual. */

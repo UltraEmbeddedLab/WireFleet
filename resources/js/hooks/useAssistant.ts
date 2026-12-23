@@ -9,50 +9,73 @@ export interface Reply {
     running: boolean;
 }
 
+/** How a reply ended: completely, stopped by the member, with a problem, or as they left the page. */
+export type Ending = 'complete' | 'stopped' | 'failed' | 'left';
+
+/** Something that went wrong, in words for the member. */
+class Problem extends Error {}
+
 const UNREACHABLE = "The assistant couldn't be reached. Check your connection and try again.";
+const LEFT = 'left';
 
 /** Sends input to the assistant and collects its reply as it arrives. Leaving the page stops it. */
 export function useAssistant() {
     const [reply, setReply] = useState<Reply | null>(null);
     const controller = useRef<AbortController | null>(null);
 
-    const stop = useCallback(() => controller.current?.abort(), []);
-    const clear = useCallback(() => setReply(null), []);
-    useEffect(() => stop, [stop]);
+    const stop = useCallback((reason?: string) => controller.current?.abort(reason), []);
+    useEffect(() => () => stop(LEFT), [stop]);
 
-    /** Resolves once the reply ended, to whether it ended without a problem. */
-    const send = useCallback(async (url: string, method: 'POST' | 'PUT', input: object): Promise<boolean> => {
-        const abort = new AbortController();
-        controller.current = abort;
-        setReply({ parts: [], problem: null, running: true });
+    /** Resolves once the reply ended. The URL may take a request of its own, with the same signal. */
+    const send = useCallback(
+        async (
+            method: 'POST' | 'PUT',
+            input: object,
+            findUrl: (signal: AbortSignal) => Promise<string> | string,
+        ): Promise<Ending> => {
+            const { signal } = (controller.current = new AbortController());
+            setReply({ parts: [], problem: null, running: true });
 
-        let problem: string | null = null;
-        try {
-            const response = await request(url, method, input, abort.signal);
-            if (response.ok && response.body) {
+            let problem: string | null = null;
+            try {
+                const response = await request(await findUrl(signal), method, input, signal);
+                if (!response.body) throw new Problem(UNREACHABLE);
                 for await (const { event, data } of events(response.body)) {
                     if (event === 'failed') problem = data.message ?? UNREACHABLE;
                     else setReply((current) => current && { ...current, parts: append(current.parts, data) });
                 }
-            } else {
-                problem = await explain(response);
+            } catch (error) {
+                if (!signal.aborted) problem = error instanceof Problem ? error.message : UNREACHABLE;
             }
-        } catch {
-            if (!abort.signal.aborted) problem = UNREACHABLE;
-        }
-        setReply((current) => current && { ...current, problem, running: false });
+            setReply((current) => current && { ...current, problem, running: false });
 
-        return problem === null;
+            if (signal.aborted) return signal.reason === LEFT ? 'left' : 'stopped';
+            return problem === null ? 'complete' : 'failed';
+        },
+        [],
+    );
+
+    /**
+     * Drops what the stored conversation shows by now. A reply that ended early keeps its problem,
+     * and the text of the step it was in, which is stored only once the step is done.
+     */
+    const settle = useCallback((ending: Ending) => {
+        setReply(
+            (current) =>
+                current &&
+                (ending === 'complete'
+                    ? null
+                    : { ...current, parts: current.parts.slice(-1).filter((part) => 'text' in part) }),
+        );
     }, []);
 
-    return { reply, send, stop, clear };
+    return { reply, send, stop, settle };
 }
 
 /** A JSON request with the CSRF token, which only Inertia's own requests send by themselves. */
-export function request(url: string, method: 'POST' | 'PUT', input: object, signal?: AbortSignal) {
+export async function request(url: string, method: 'POST' | 'PUT', input: object, signal: AbortSignal) {
     const token = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie)?.[1] ?? '';
-
-    return fetch(url, {
+    const response = await fetch(url, {
         method,
         signal,
         headers: {
@@ -62,9 +85,12 @@ export function request(url: string, method: 'POST' | 'PUT', input: object, sign
         },
         body: JSON.stringify(input),
     });
+    if (!response.ok) throw new Problem(await explain(response));
+
+    return response;
 }
 
-export async function explain(response: Response): Promise<string> {
+async function explain(response: Response): Promise<string> {
     if (response.status === 429) return 'You reached the limit of messages for now. Try again later.';
     if (response.status === 419 || response.status === 401) return 'Your session ended. Reload the page.';
 
