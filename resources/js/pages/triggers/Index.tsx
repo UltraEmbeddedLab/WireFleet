@@ -7,6 +7,7 @@ import PrimaryButton from '@/components/PrimaryButton';
 import SelectField from '@/components/SelectField';
 import SeverityBadge, { severities } from '@/components/SeverityBadge';
 import TextField from '@/components/TextField';
+import { useCopy } from '@/hooks/useCopy';
 import AppLayout from '@/layouts/AppLayout';
 import type { Condition, Device, Severity, SharedProps, Trigger, Variable, Workspace } from '@/types';
 
@@ -220,12 +221,7 @@ function Status({ trigger }: { trigger: Trigger }) {
 
 function SigningSecret({ secret }: { secret: string }) {
     const [shown, setShown] = useState(false);
-    const [copied, setCopied] = useState(false);
-
-    const copy = async () => {
-        await navigator.clipboard.writeText(secret);
-        setCopied(true);
-    };
+    const { copied, copy } = useCopy();
 
     return (
         <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-600">
@@ -243,7 +239,7 @@ function SigningSecret({ secret }: { secret: string }) {
             </button>
             <button
                 type="button"
-                onClick={copy}
+                onClick={() => copy(secret)}
                 className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
                 aria-label="Copy the signing secret"
             >

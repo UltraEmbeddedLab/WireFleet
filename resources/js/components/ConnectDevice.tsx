@@ -1,6 +1,7 @@
 import { Check, Copy, PlugZap } from 'lucide-react';
 import { useState } from 'react';
 
+import { useCopy } from '@/hooks/useCopy';
 import type { Device, MqttEndpoint, Variable } from '@/types';
 
 interface Props {
@@ -30,7 +31,7 @@ const samples: Record<Variable['value_type'], unknown> = { boolean: true, intege
 export default function ConnectDevice({ device, variables, mqtt }: Props) {
     const [transport, setTransport] = useState<Transport>('http');
     const [language, setLanguage] = useState<string>('curl');
-    const [copied, setCopied] = useState(false);
+    const { copied, copy } = useCopy();
 
     const origin = typeof window === 'undefined' ? '' : window.location.origin;
     const broker: Broker = {
@@ -52,12 +53,6 @@ export default function ConnectDevice({ device, variables, mqtt }: Props) {
     const chooseTransport = (next: Transport) => {
         setTransport(next);
         setLanguage(Object.keys(languages[next])[0]);
-    };
-
-    const copy = async () => {
-        await navigator.clipboard.writeText(code);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
     };
 
     return (
@@ -105,7 +100,7 @@ export default function ConnectDevice({ device, variables, mqtt }: Props) {
                     </div>
                     <button
                         type="button"
-                        onClick={copy}
+                        onClick={() => copy(code)}
                         className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
                     >
                         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}

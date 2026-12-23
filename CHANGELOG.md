@@ -62,6 +62,7 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - Values published over MQTT that WireFleet can't store, such as while its database is down, are no
   longer acknowledged, so devices send them again instead of losing them.
 - A device's status turns to offline on an open page, even when nothing else changes.
+- The copy buttons also work when WireFleet runs without HTTPS.
 - A device's new token or certificate stays on the page when the device reports values meanwhile.
 - Restarting WireFleet no longer alerts that devices are offline before they had time to report
   again.

@@ -1,16 +1,5 @@
 import { Form, Link, router } from '@inertiajs/react';
-import {
-    ChartLine,
-    Check,
-    Copy,
-    Download,
-    KeyRound,
-    Pencil,
-    RefreshCw,
-    Trash2,
-    Variable as VariableIcon,
-    X,
-} from 'lucide-react';
+import { ChartLine, Download, KeyRound, Pencil, RefreshCw, Trash2, Variable as VariableIcon, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import AlarmList from '@/components/AlarmList';
@@ -22,6 +11,7 @@ import DeviceTags from '@/components/DeviceTags';
 import { PendingNote } from '@/components/widgets/ControlWidgets';
 import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
+import Secret from '@/components/Secret';
 import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import { Badge, NewVariableForm, permissions, valueTypes } from '@/components/variables';
@@ -449,34 +439,6 @@ function Credentials({ device, token }: { device: Device; token: string }) {
                 </Link>
             </div>
         </section>
-    );
-}
-
-function Secret({ label, value }: { label: string; value: string }) {
-    const [copied, setCopied] = useState(false);
-
-    const copy = async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-    };
-
-    return (
-        <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium tracking-wide text-amber-900 uppercase">{label}</span>
-            <div className="flex items-center gap-2">
-                <code className="flex-1 truncate rounded-lg border border-amber-200 bg-white px-3 py-2 font-mono text-sm">
-                    {value}
-                </code>
-                <button
-                    type="button"
-                    onClick={copy}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-medium text-amber-900 transition hover:bg-amber-100"
-                >
-                    {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-                    {copied ? 'Copied' : 'Copy'}
-                </button>
-            </div>
-        </div>
     );
 }
 

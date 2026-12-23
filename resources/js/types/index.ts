@@ -233,7 +233,7 @@ export interface AlarmDelivery {
     sent_at: string | null;
 }
 
-/** One page of a longer list. */
+/** What a member did. */
 export type AuditAction =
     | 'workspace_created'
     | 'workspace_changed'
@@ -284,6 +284,7 @@ export interface AuditEntry {
     created_at: string;
 }
 
+/** One page of a longer list. */
 export interface Paginated<T> {
     data: T[];
     from: number | null;

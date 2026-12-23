@@ -3,6 +3,7 @@ import { Check, Copy, Download, FileKey2, ShieldCheck, Trash2, X } from 'lucide-
 import { useState } from 'react';
 
 import PrimaryButton from '@/components/PrimaryButton';
+import { useCopy } from '@/hooks/useCopy';
 import type { Device } from '@/types';
 
 /** A certificate WireFleet just issued, with the private key when WireFleet generated it. */
@@ -145,12 +146,7 @@ export function IssuedCertificatePanel({ device, issued }: { device: Device; iss
 }
 
 function PemBlock({ label, value, file }: { label: string; value: string; file: string }) {
-    const [copied, setCopied] = useState(false);
-
-    const copy = async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-    };
+    const { copied, copy } = useCopy();
 
     return (
         <div className="flex flex-col gap-1.5">
@@ -159,7 +155,7 @@ function PemBlock({ label, value, file }: { label: string; value: string; file: 
                 <div className="flex gap-2">
                     <button
                         type="button"
-                        onClick={copy}
+                        onClick={() => copy(value)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-900 transition hover:bg-amber-100"
                     >
                         {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
