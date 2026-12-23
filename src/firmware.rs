@@ -5,10 +5,15 @@
 //! whole image against the announced SHA-256, and reports how it goes on
 //! `devices/{id}/firmware/status`.
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use laravel::container::singleton;
 use laravel::model::update;
 use laravel::storage;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::Mutex;
 use wirefleet_mqtt::packet::{Publish, QoS};
 
 use crate::live;
@@ -17,6 +22,38 @@ use crate::mqtt::{Server, firmware_chunks_topic, firmware_topic};
 
 /// The bytes a device gets at once: one flash sector of an RP2350.
 pub const CHUNK_SIZE: usize = 4096;
+
+/// How many images stay in memory. An image has at most 2 MB.
+const IMAGES_IN_MEMORY: usize = 4;
+
+/// The images devices asked for last, the latest first. A device asks for an image in hundreds of
+/// chunks, and many devices may update at once, so each chunk must not read the image again.
+pub struct Images(Mutex<VecDeque<(String, Arc<[u8]>)>>);
+
+#[singleton]
+async fn images() -> laravel::Result<Images> {
+    Ok(Images(Mutex::default()))
+}
+
+impl Images {
+    /// Devices that ask for the same image at the same time wait for one read.
+    async fn get(&self, firmware: &Firmware) -> laravel::Result<Arc<[u8]>> {
+        let mut images = self.0.lock().await;
+        let known = images.iter().position(|(sha256, _)| *sha256 == firmware.sha256);
+        let entry = match known.and_then(|position| images.remove(position)) {
+            Some(entry) => entry,
+            None => {
+                let image = storage::get(&firmware.path()).await?;
+                (firmware.sha256.clone(), Arc::from(&image[..]))
+            }
+        };
+        let image = Arc::clone(&entry.1);
+        images.push_front(entry);
+        images.truncate(IMAGES_IN_MEMORY);
+
+        Ok(image)
+    }
+}
 
 #[derive(Deserialize)]
 struct ChunkRequest {
@@ -84,7 +121,7 @@ pub async fn chunk(device: &Device, request: &[u8]) -> laravel::Result<Option<Pu
     let Some(firmware) = target(device).await? else {
         return Ok(None);
     };
-    let image = storage::get(&firmware.path()).await?;
+    let image = laravel::resolve::<Images>().await?.get(&firmware).await?;
     let start = request.offset.min(image.len());
     let end = (start + CHUNK_SIZE).min(image.len());
 

@@ -206,6 +206,37 @@ async fn devices_update_through_their_mqtt_connection(app: Application) -> larav
 }
 
 #[laravel::test]
+async fn an_image_is_read_from_the_disk_once(_app: Application) -> laravel::Result<()> {
+    let Setup { workspace, .. } = setup(WorkspaceRole::Admin).await?;
+    storage::fake("local")?;
+    let mut newest = Vec::new();
+    for number in 0..5u8 {
+        let image = [image(), vec![number]].concat();
+        let firmware = firmware(&workspace, &format!("1.{number}.0"), &image).await?;
+        let device = create!(Device::factory() {
+            workspace: &workspace,
+            firmware_id: Some(firmware.id),
+        })
+        .await?;
+        let first = app::firmware::chunk(&device, br#"{"offset":0}"#).await?;
+        assert_eq!(first.map(|chunk| chunk.payload.len()), Some(4100));
+        storage::delete(&firmware.path()).await?;
+        newest.push(device);
+    }
+
+    let last = app::firmware::chunk(&newest[4], br#"{"offset":8192}"#).await?;
+    assert_eq!(
+        last.map(|chunk| chunk.payload[4..].to_vec()),
+        Some([&image()[8192..], &[4]].concat())
+    );
+    // Only the last four stay in memory...
+    assert!(app::firmware::chunk(&newest[1], br#"{"offset":0}"#).await?.is_some());
+    assert!(app::firmware::chunk(&newest[0], br#"{"offset":0}"#).await.is_err());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn devices_that_come_back_on_their_old_firmware_failed_to_update(app: Application) -> laravel::Result<()> {
     let Setup { workspace, device, .. } = setup(WorkspaceRole::Admin).await?;
     storage::fake("local")?;
