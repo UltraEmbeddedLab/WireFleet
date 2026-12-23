@@ -306,6 +306,10 @@ where
         }
 
         let reason = accept(&self.broker, &self.client, publish).await;
+        if reason == ReasonCode::ServerUnavailable && qos != QoS::AtMostOnce {
+            self.with_session(|session| session.awaiting_release.remove(&packet_id))?;
+            return Err(Exit::Closed(ReasonCode::ServerBusy));
+        }
         match qos {
             QoS::AtMostOnce => Ok(()),
             QoS::AtLeastOnce => self.send(&Packet::PubAck(Ack::with_reason(packet_id, reason))).await,

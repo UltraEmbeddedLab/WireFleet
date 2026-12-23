@@ -132,6 +132,11 @@ pub trait Handler: Send + Sync + 'static {
 
     /// Receives every authorized message before the broker routes it. An error reason drops the
     /// message and is reported to MQTT 5.0 clients that published with QoS 1 or 2.
+    ///
+    /// [`ReasonCode::ServerUnavailable`] instead means the message can't be handled right now, such
+    /// as while a database is down. The broker then closes the connection without acknowledging the
+    /// message, so a client that published with QoS 1 or 2 sends it again once it reconnects. An
+    /// acknowledgement would make the client forget it, and MQTT 3.1.1 has no way to report an error.
     fn published(
         &self,
         _client: &ClientInfo,

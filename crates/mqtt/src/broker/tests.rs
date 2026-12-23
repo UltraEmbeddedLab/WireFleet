@@ -36,6 +36,7 @@ impl Handler for TestHandler {
     async fn published(&self, _client: &ClientInfo, publish: &Publish) -> Result<(), ReasonCode> {
         match publish.payload.as_ref() {
             b"invalid" => Err(ReasonCode::PayloadFormatInvalid),
+            b"unavailable" => Err(ReasonCode::ServerUnavailable),
             _ => Ok(()),
         }
     }
@@ -724,6 +725,38 @@ async fn the_handler_can_reject_messages() {
 
     assert_eq!(reason, ReasonCode::PayloadFormatInvalid);
     subscriber.assert_silent().await;
+}
+
+#[tokio::test]
+async fn messages_the_handler_cant_take_now_stay_unacknowledged() {
+    let (_broker, address) = broker().await;
+
+    for protocol in [V311, V5] {
+        for level in [QoS::AtLeastOnce, QoS::ExactlyOnce] {
+            let device = format!("device-{protocol:?}-{level:?}");
+            let mut subscriber = TestClient::connected(address, protocol, "subscriber").await;
+            subscriber.subscribe("values", QoS::AtLeastOnce).await;
+            let publish = |payload: &'static str| {
+                Packet::Publish(Publish {
+                    packet_id: 7,
+                    ..qos(level, Publish::new("values", payload))
+                })
+            };
+
+            let mut client = TestClient::connected_with(address, persistent(protocol, &device)).await;
+            client.send(publish("unavailable")).await;
+            match protocol {
+                V5 => client.assert_disconnected(ReasonCode::ServerBusy).await,
+                _ => client.assert_closed().await,
+            }
+
+            // Sent again with the same packet identifier, it isn't mistaken for a duplicate...
+            let mut client = TestClient::connected_with(address, persistent(protocol, &device)).await;
+            client.send(publish("21.5")).await;
+            assert_eq!(subscriber.receive_publish().await.payload, "21.5");
+            assert!(matches!(client.receive().await, Packet::PubAck(_) | Packet::PubRec(_)));
+        }
+    }
 }
 
 #[tokio::test]

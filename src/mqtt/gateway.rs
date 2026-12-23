@@ -1,4 +1,5 @@
 use laravel::context::Context;
+use laravel::http::StatusCode;
 use laravel::rate_limit::{self, Limit};
 use laravel::str::Uuid;
 use laravel::validation::InvalidInput;
@@ -150,9 +151,11 @@ impl Handler for Gateway {
                 warn!(device = %client.id, %error, "rejected values a device published over MQTT");
                 Err(ReasonCode::PayloadFormatInvalid)
             }
+            Err(error) if error.status() == StatusCode::NOT_FOUND => Err(ReasonCode::NotAuthorized),
+            // The broker leaves the message unacknowledged, so the device sends it again...
             Err(error) => {
                 error!(device = %client.id, %error, "failed to record values a device published over MQTT");
-                Err(ReasonCode::ImplementationSpecificError)
+                Err(ReasonCode::ServerUnavailable)
             }
         }
     }

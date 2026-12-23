@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use laravel::db;
 use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -131,6 +132,38 @@ async fn mqtt_5_devices_learn_why_their_values_were_rejected(app: Application) -
     }
 
     assert_eq!(temperature.readings().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn values_that_cant_be_stored_are_not_acknowledged(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup().await?;
+    let address = start_broker(&app).await?;
+    let publish = || Publish {
+        topic: values_topic(device.id),
+        ..values(json!({ "temperature": 21.5 }))
+    };
+
+    db::query!("ALTER TABLE readings RENAME TO unavailable_readings")
+        .statement()
+        .await?;
+    for protocol in [V311, V5] {
+        let (client, _) = connect_device(address, protocol, &device).await;
+        assert!(
+            !matches!(client.publish(publish()).await, Ok(_) | Err(Error::Rejected(_))),
+            "an acknowledgement makes the device forget its values"
+        );
+    }
+    db::query!("ALTER TABLE unavailable_readings RENAME TO readings")
+        .statement()
+        .await?;
+
+    let (client, _) = connect_device(address, V311, &device).await;
+    client.publish(publish()).await?;
+    assert_eq!(temperature.readings().count().await?, 1);
 
     Ok(())
 }

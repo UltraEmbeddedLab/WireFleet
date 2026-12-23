@@ -48,6 +48,8 @@ WireFleet runs its own MQTT 3.1.1 and 5.0 broker, built on the reusable
 
 - A device may only use its own topics. MQTT 5.0 devices learn why values were refused from the
   PUBACK reason code: `0x99` invalid payload, `0x87` not authorized, `0x97` too many messages.
+- When WireFleet can't store values, such as while its database is down, it closes the connection
+  without acknowledging them. A device that published with QoS 1 keeps them and sends them again.
 - A device may publish 120 value messages a minute. Firmware updates don't count.
 - The broker doesn't keep retained messages: a retained publish or a retained will is refused.
 - One IP address may have up to 100 connections open (`MQTT_MAX_CONNECTIONS_PER_IP`).

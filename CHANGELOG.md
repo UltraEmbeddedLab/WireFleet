@@ -34,6 +34,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   value changed on the device itself, such as with a button, which could switch a relay back.
 - Number commands no longer wait forever when the device writes the number differently, such as
   `21` for `21.0`, or `21.299999` for `21.3`.
+- Values published over MQTT that WireFleet can't store, such as while its database is down, are no
+  longer acknowledged, so devices send them again instead of losing them.
 - Text values with a NUL character are refused instead of causing a server error.
 
 ## [0.1.0] - 2026-12-09
