@@ -44,7 +44,7 @@ export default function Index({ workspace, triggers, devices, variables, secrets
     return (
         <AppLayout
             title="Triggers"
-            description="Email or webhook alerts when a value crosses a limit or a device goes quiet."
+            description="Raise an alarm when a value crosses a limit or a device goes quiet, and tell someone."
             breadcrumbs={[{ label: workspace.name }]}
             actions={triggers.length > 0 && addTrigger}
             workspaceId={workspace.id}
@@ -62,7 +62,7 @@ export default function Index({ workspace, triggers, devices, variables, secrets
                 <EmptyState
                     icon={BellRing}
                     title="No triggers yet"
-                    description="A trigger alerts you once when a variable crosses a limit or a device stops reporting, and again only after things went back to normal."
+                    description="A trigger raises one alarm when a variable crosses a limit or a device stops reporting, and another only after things went back to normal."
                     action={addTrigger}
                 />
             ) : (
@@ -129,6 +129,7 @@ function TriggerRow({ trigger, device, variable, secret, canManage, onEdit }: Ro
                             : ' · also alerts when back to normal')}
                 </span>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-zinc-600">
+                    {!trigger.email && !trigger.webhook_host && 'Listed under Alarms, without telling anyone'}
                     {trigger.email && (
                         <span className="inline-flex items-center gap-1.5">
                             <Mail className="size-4 text-zinc-400" />
@@ -372,7 +373,7 @@ function TriggerForm({ workspace, devices, variables, trigger, onClose }: FormPr
                             </>
                         )}
                         <TextField
-                            label="Email"
+                            label="Email (optional)"
                             name="email"
                             type="email"
                             defaultValue={trigger ? (trigger.email ?? '') : auth.user?.email}
@@ -414,6 +415,9 @@ function TriggerForm({ workspace, devices, variables, trigger, onClose }: FormPr
                                 Remove the webhook
                             </label>
                         )}
+                        <p className="text-xs text-zinc-500">
+                            Every alarm is listed under Alarms, also without an email address or webhook.
+                        </p>
                         <p className="text-xs text-zinc-500">
                             A new webhook URL gets a new signing secret. Receivers check the
                             <code className="mx-1 font-mono">X-WireFleet-Signature</code>

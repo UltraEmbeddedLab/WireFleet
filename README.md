@@ -27,8 +27,8 @@ together, backed by PostgreSQL.
   mutual TLS.
 - **Live dashboards:** values, charts, meters, switches and inputs that update as devices report.
 - **Commands:** switch a relay from the dashboard, and the device gets it right away.
-- **Triggers:** email and signed webhook alerts when a value crosses a threshold or a device goes
-  offline.
+- **Triggers and alarms:** email and signed webhook alerts when a value crosses a threshold or a
+  device goes offline, sent again until they arrive, with a history of alarms to acknowledge.
 - **Schedules:** set variables at a time of day, on the days you choose.
 - **Fleets:** device templates, and firmware updates over the air with rollback on the Pico 2 W.
 - **Assistant:** ask about your devices in plain language, with the AI provider of your choice or a
@@ -68,7 +68,7 @@ mosquitto_pub -h localhost -i DEVICE_ID -u DEVICE_ID -P DEVICE_TOKEN \
 - [Devices, HTTP API and MQTT](docs/devices.md)
 - [MQTT over TLS and device certificates](docs/mqtt-tls.md)
 - [Firmware updates](docs/firmware-updates.md)
-- [Triggers and schedules](docs/automations.md)
+- [Triggers, alarms and schedules](docs/automations.md)
 - [The `wirefleet-mqtt` crate](crates/mqtt/README.md), a broker and client you can use on its own
 
 WireFleet is built with [Laravel for Rust](https://laravel.com/rust/docs), Inertia, React and

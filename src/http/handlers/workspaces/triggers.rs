@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -8,6 +9,7 @@ use laravel::str::Uuid;
 use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::Value;
 
+use crate::alarms;
 use crate::models::{Condition, Device, Trigger, User, Workspace, WorkspacePolicy};
 
 /// A new trigger, or the changes to one. On a change, a blank webhook URL keeps the current
@@ -87,7 +89,6 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
 pub async fn store(workspace: Workspace, Valid(input): Valid<TriggerInput>) -> laravel::Result<Redirect> {
     let watched = watched(&workspace, &input).await?;
     let webhook_url = input.webhook_url.filter(|url| !url.is_empty());
-    alerts_somewhere(input.email.as_deref(), webhook_url.as_deref())?;
     member_email(&workspace, input.email.as_deref()).await?;
 
     create!(Trigger {
@@ -116,21 +117,25 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
         None if input.remove_webhook == Some(true) => (None, None),
         None => (trigger.webhook_url.clone(), trigger.webhook_secret.as_deref().cloned()),
     };
-    alerts_somewhere(input.email.as_deref(), webhook_url.as_deref())?;
     member_email(&workspace, input.email.as_deref()).await?;
 
     // The condition may hold already; the next report or check tells, and alerts if it does...
-    update!(trigger {
-        device_id: watched.device_id,
-        variable_id: watched.variable_id,
-        condition: input.condition,
-        threshold: watched.threshold,
-        offline_minutes: input.offline_minutes.filter(|_| input.condition == Condition::Offline),
-        email: input.email,
-        webhook_url,
-        webhook_secret,
-        alert_on_clear: input.alert_on_clear.unwrap_or(false),
-        firing: false,
+    db::transaction(async |_| {
+        alarms::end(vec![trigger.id]).await?;
+        update!(trigger {
+            device_id: watched.device_id,
+            variable_id: watched.variable_id,
+            condition: input.condition,
+            threshold: watched.threshold,
+            offline_minutes: input.offline_minutes.filter(|_| input.condition == Condition::Offline),
+            email: input.email,
+            webhook_url,
+            webhook_secret,
+            alert_on_clear: input.alert_on_clear.unwrap_or(false),
+            firing: false,
+        })
+        .await?;
+        Ok(())
     })
     .await?;
 
@@ -141,7 +146,12 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, trigger: Trigger)
     let workspace = workspace_of(&trigger).await?;
     user.authorize(WorkspacePolicy::manage, &workspace).await?;
 
-    trigger.delete().await?;
+    db::transaction(async |_| {
+        alarms::end(vec![trigger.id]).await?;
+        trigger.delete().await?;
+        Ok(())
+    })
+    .await?;
 
     Ok(redirect!(index, workspace.id))
 }
@@ -205,14 +215,5 @@ async fn member_email(workspace: &Workspace, email: Option<&str>) -> laravel::Re
     }
     let mut errors = InvalidInput::new();
     errors.add("email", "Enter the email address of a member of this workspace.");
-    Err(errors.into())
-}
-
-fn alerts_somewhere(email: Option<&str>, webhook_url: Option<&str>) -> laravel::Result<()> {
-    if email.is_some_and(|email| !email.is_empty()) || webhook_url.is_some() {
-        return Ok(());
-    }
-    let mut errors = InvalidInput::new();
-    errors.add("email", "Enter an email address or a webhook URL.");
     Err(errors.into())
 }

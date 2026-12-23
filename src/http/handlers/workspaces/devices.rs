@@ -6,6 +6,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::config::mqtt::Mqtt;
+use crate::http::handlers::workspaces::alarms;
 use crate::live;
 use crate::models::{Device, DevicePolicy, Firmware, Template, User, Variable, Workspace, WorkspacePolicy};
 use crate::mqtt::{Certificates, Endpoint, Server};
@@ -96,6 +97,7 @@ pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt:
         Some(template_id) => Template::find(template_id).await?,
         None => None,
     };
+    let alarms = alarms::latest_of(&device).await?;
     let firmwares = workspace
         .firmwares()
         .order_by(Firmware::created_at.desc())
@@ -110,6 +112,7 @@ pub async fn page(device: Device, can_manage: bool, token: Option<String>, mqtt:
             variables,
             template,
             firmwares,
+            alarms,
             "canManage" => can_manage,
             "certificatesEnabled" => laravel::resolve::<Certificates>().await?.authority().is_some(),
             "mqtt" => Endpoint::from(mqtt),

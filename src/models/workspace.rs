@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Dashboard, Device, Firmware, Template, User, Variable};
+use crate::models::{Alarm, Dashboard, Device, Firmware, Template, User, Variable};
 
 #[model]
 pub struct Workspace {
@@ -28,6 +28,8 @@ pub struct Workspace {
     pub templates: HasMany<Template>,
     #[has_many]
     pub firmwares: HasMany<Firmware>,
+    #[has_many]
+    pub alarms: HasMany<Alarm>,
 }
 
 impl Workspace {

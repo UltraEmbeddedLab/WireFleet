@@ -12,6 +12,7 @@ import {
     Menu,
     Plus,
     Settings,
+    Siren,
     Sparkles,
     Users,
     X,
@@ -143,6 +144,9 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                             >
                                 <WorkspaceAvatar name={workspace.name} size="sm" />
                                 <span className="truncate">{workspace.name}</span>
+                                {!current && (workspace.alarms_count ?? 0) > 0 && (
+                                    <AlarmCount count={workspace.alarms_count ?? 0} />
+                                )}
                             </Link>
                             {current && (
                                 <div className="ml-5 flex flex-col gap-1 border-l border-zinc-200 pl-2">
@@ -173,6 +177,14 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                         active={url.includes('/dashboards')}
                                     >
                                         Dashboards
+                                    </NavItem>
+                                    <NavItem
+                                        href={`/workspaces/${workspace.id}/alarms`}
+                                        icon={Siren}
+                                        active={url.includes('/alarms')}
+                                        count={workspace.alarms_count}
+                                    >
+                                        Alarms
                                     </NavItem>
                                     <NavItem
                                         href={`/workspaces/${workspace.id}/triggers`}
@@ -223,14 +235,27 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
     );
 }
 
+function AlarmCount({ count }: { count: number }) {
+    return (
+        <span className="ml-auto rounded-full bg-red-600 px-1.5 py-0.5 text-xs leading-none font-semibold text-white tabular-nums">
+            <span aria-hidden>{count > 99 ? '99+' : count}</span>
+            <span className="sr-only">
+                {count} unacknowledged {count === 1 ? 'alarm' : 'alarms'}
+            </span>
+        </span>
+    );
+}
+
 interface NavItemProps {
     href: string;
     icon: typeof LayoutDashboard;
     active: boolean;
+    /** How many things there wait for someone. */
+    count?: number;
     children: ReactNode;
 }
 
-function NavItem({ href, icon: Icon, active, children }: NavItemProps) {
+function NavItem({ href, icon: Icon, active, count = 0, children }: NavItemProps) {
     return (
         <Link
             href={href}
@@ -238,6 +263,7 @@ function NavItem({ href, icon: Icon, active, children }: NavItemProps) {
         >
             <Icon className={`size-4 shrink-0 ${active ? 'text-emerald-600' : 'text-zinc-400'}`} />
             {children}
+            {count > 0 && <AlarmCount count={count} />}
         </Link>
     );
 }

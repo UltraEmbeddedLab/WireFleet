@@ -71,7 +71,8 @@ function reloader(props: string, interval: number) {
         stale = false;
         reloadedAt = Date.now();
         router.reload({
-            only: props.split(','),
+            // The navigation counts the active alarms, which changed values may have raised...
+            only: [...props.split(','), 'auth'],
             onCancelToken: (token) => (running = token),
             onFinish: () => {
                 running = null;

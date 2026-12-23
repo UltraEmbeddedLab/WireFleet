@@ -1,25 +1,32 @@
-# Triggers and schedules
+# Triggers, alarms and schedules
 
 ## Triggers
 
-A trigger alerts by email, by webhook, or both, when a variable's value is above, below or equal to
-a value you choose, or when a device sends nothing for some minutes. It alerts once when its
-condition starts to hold, and again only after the condition stopped holding in between, so a
-device reporting every few seconds doesn't flood anyone.
+A trigger raises an [alarm](#alarms) when a variable's value is above, below or equal to a value you
+choose, or when a device sends nothing for some minutes, and can tell someone by email, by webhook,
+or both. It does so once when its condition starts to hold, and again only after the condition
+stopped holding in between, so a device reporting every few seconds doesn't flood anyone.
 
 - A trigger may also alert when its condition stops holding: a value back to normal, or a device
   back online. A paused trigger neither watches nor alerts; resumed, it checks its condition anew.
 - Emails go to a member of the workspace, through the configured mailer (`MAIL_MAILER`); with
   `log`, alerts appear in the logs.
 - A trigger sends at most 20 alerts an hour, so a value that keeps crossing its threshold can't
-  flood an inbox or a webhook.
-- Alerts go out from the web server in the background, without a queue worker, and aren't retried.
+  flood an inbox or a webhook. Its alarms are still recorded.
+- Alerts go out from the web server in the background, without a queue worker. They're stored
+  first, so a restart loses none. When the mail server or webhook doesn't take one, WireFleet tries
+  again after 1, 5 and 30 minutes, then 2 and 6 hours, and gives up after that. The alarm shows how
+  it went.
 
 ### Webhooks
 
-A webhook receives a JSON `POST` with the event (`trigger.fired` or `trigger.cleared`), the
-trigger, device, variable, value, a title and a link to the device. Pages show only the webhook's
-host, since its URL often holds a secret.
+A webhook receives a JSON `POST` with the event (`trigger.fired` or `trigger.cleared`), the alarm,
+trigger, device, variable, value, a title, details and a link to the device. Pages show only the
+webhook's host, since its URL often holds a secret.
+
+Any `2xx` answer within 10 seconds counts as received; anything else is tried again. An alert whose
+answer got lost arrives twice, with the same `X-WireFleet-Delivery`, so receivers that must act
+only once remember it. An alarm's `trigger.cleared` is sent only after its `trigger.fired`.
 
 Webhooks may only reach public addresses and don't follow redirects, so a trigger can't make
 WireFleet call itself or other machines on its network. To send webhooks to a server on your own
@@ -34,6 +41,7 @@ replaced whenever the webhook's URL changes. Every request carries:
 | Header | Value |
 | --- | --- |
 | `X-WireFleet-Event` | `trigger.fired` or `trigger.cleared` |
+| `X-WireFleet-Delivery` | The alert's ID, the same each time it is tried |
 | `X-WireFleet-Timestamp` | Unix time of the request, in seconds |
 | `X-WireFleet-Signature` | `sha256=` and the hex HMAC-SHA256 of `{timestamp}.{body}`, keyed with the secret |
 
@@ -49,6 +57,17 @@ def is_from_wirefleet(secret: str, headers, body: bytes) -> bool:
     fresh = abs(time.time() - int(timestamp)) < 300
     return fresh and hmac.compare_digest(expected, headers["X-WireFleet-Signature"])
 ```
+
+## Alarms
+
+Each time a trigger's condition holds is an alarm, listed under Alarms and on the device's page with
+the value that raised it, how long it lasted, and whether its alerts arrived. The navigation counts
+the active ones nobody acknowledged.
+
+- Owners and admins acknowledge an alarm to tell the others that someone takes care of it. That
+  doesn't end the alarm: it clears once the condition stops holding, or when its trigger is edited,
+  paused or removed.
+- Alarms are kept for a year after they cleared, and at most the latest 1,000 of a device.
 
 ## Schedules
 

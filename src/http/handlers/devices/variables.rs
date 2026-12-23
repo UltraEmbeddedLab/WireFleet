@@ -1,10 +1,11 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 
 use crate::http::handlers::workspaces;
-use crate::live;
-use crate::models::{Device, DevicePolicy, Permission, User, ValueType, Variable};
+use crate::models::{Device, DevicePolicy, Permission, Trigger, User, ValueType, Variable};
+use crate::{alarms, live};
 
 #[laravel::input]
 #[validate(authorize(DevicePolicy::update, route("device")))]
@@ -76,7 +77,17 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, variable: Variabl
     let device = Device::find_or_fail(variable.device_id).await?;
     user.authorize(DevicePolicy::update, &device).await?;
 
-    variable.delete().await?;
+    // The variable's triggers go with it, and so must the alarms they raised...
+    let triggers = Trigger::query()
+        .filter(Trigger::variable_id.eq(variable.id))
+        .get()
+        .await?;
+    db::transaction(async |_| {
+        alarms::end(triggers.iter().map(|trigger| trigger.id).collect()).await?;
+        variable.delete().await?;
+        Ok(())
+    })
+    .await?;
     live::device_changed(&device).await;
 
     Ok(redirect!(workspaces::devices::show, &device))

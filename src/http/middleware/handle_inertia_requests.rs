@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::ai;
-use crate::models::{User, Workspace};
+use crate::models::{Alarm, User, Workspace};
 
 pub struct HandleInertiaRequests;
 
@@ -11,7 +11,18 @@ impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
         let workspaces = match &user {
-            Some(user) => user.workspaces().query().order_by(Workspace::name.asc()).get().await?,
+            Some(user) => {
+                user.workspaces()
+                    .query()
+                    // The alarms someone should look at...
+                    .with_count_where(
+                        Workspace::alarms,
+                        Alarm::cleared_at.is_null() & Alarm::acknowledged_at.is_null(),
+                    )
+                    .order_by(Workspace::name.asc())
+                    .get()
+                    .await?
+            }
             None => Vec::new(),
         };
 

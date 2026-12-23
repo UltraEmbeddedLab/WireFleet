@@ -1,3 +1,4 @@
+pub mod alarms;
 pub mod conversations;
 pub mod dashboard;
 pub mod dashboards;

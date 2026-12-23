@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Boxes, ChevronRight, Cpu, Plus, ShieldCheck } from 'lucide-react';
+import { Boxes, ChevronRight, Cpu, Plus, ShieldCheck, Siren } from 'lucide-react';
 
 import EmptyState from '@/components/EmptyState';
 import LinkButton from '@/components/LinkButton';
@@ -16,6 +16,7 @@ const roles: Record<WorkspaceRole, string> = { owner: 'Owner', admin: 'Admin', m
 export default function Dashboard({ workspaces }: Props) {
     const { auth } = usePage<SharedProps>().props;
     const devices = workspaces.reduce((total, workspace) => total + (workspace.devices_count ?? 0), 0);
+    const alarms = new Map(auth.workspaces.map((workspace) => [workspace.id, workspace.alarms_count ?? 0]));
 
     return (
         <AppLayout
@@ -28,9 +29,14 @@ export default function Dashboard({ workspaces }: Props) {
                 </LinkButton>
             }
         >
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-3">
                 <Stat icon={Boxes} label="Workspaces" value={workspaces.length} />
                 <Stat icon={Cpu} label="Devices" value={devices} />
+                <Stat
+                    icon={Siren}
+                    label="Unacknowledged alarms"
+                    value={[...alarms.values()].reduce((a, b) => a + b, 0)}
+                />
             </div>
 
             <section className="flex flex-col gap-4">
@@ -51,7 +57,7 @@ export default function Dashboard({ workspaces }: Props) {
                     <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                         {workspaces.map((workspace) => (
                             <li key={workspace.id}>
-                                <WorkspaceCard workspace={workspace} />
+                                <WorkspaceCard workspace={workspace} alarms={alarms.get(workspace.id) ?? 0} />
                             </li>
                         ))}
                         <li>
@@ -72,7 +78,7 @@ export default function Dashboard({ workspaces }: Props) {
     );
 }
 
-function WorkspaceCard({ workspace }: { workspace: Workspace }) {
+function WorkspaceCard({ workspace, alarms }: { workspace: Workspace; alarms: number }) {
     return (
         <Link
             href={`/workspaces/${workspace.id}/devices`}
@@ -92,6 +98,12 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
                     <span className="truncate font-medium">{workspace.name}</span>
                     <span className="text-sm text-zinc-500">
                         {workspace.devices_count ?? 0} {workspace.devices_count === 1 ? 'device' : 'devices'}
+                        {alarms > 0 && (
+                            <span className="font-medium text-red-700">
+                                {' · '}
+                                {alarms} unacknowledged {alarms === 1 ? 'alarm' : 'alarms'}
+                            </span>
+                        )}
                     </span>
                 </div>
                 <ChevronRight className="size-4 text-zinc-400 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />

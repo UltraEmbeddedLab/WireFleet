@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import AlarmList from '@/components/AlarmList';
 import ConnectDevice from '@/components/ConnectDevice';
 import { FirmwareSetting } from '@/components/DeviceFirmware';
 import { CertificateSetting, IssuedCertificatePanel, type IssuedCertificate } from '@/components/DeviceCertificate';
@@ -25,13 +26,15 @@ import TextField from '@/components/TextField';
 import { Badge, NewVariableForm, permissions, valueTypes } from '@/components/variables';
 import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
-import type { Device, Firmware, MqttEndpoint, Template, Variable, Workspace } from '@/types';
+import type { Alarm, Device, Firmware, MqttEndpoint, Template, Variable, Workspace } from '@/types';
 
 interface Props {
     device: Device;
     template?: Template | null;
     workspace: Workspace;
     variables: Variable[];
+    /** The device's latest alarms. */
+    alarms: Alarm[];
     canManage: boolean;
     token?: string;
     certificate?: IssuedCertificate;
@@ -45,6 +48,7 @@ export default function Show({
     template,
     workspace,
     variables,
+    alarms,
     canManage,
     token,
     certificate,
@@ -60,7 +64,7 @@ export default function Show({
             router.replace({ url, preserveState: true, preserveScroll: true });
         }
     }, [url]);
-    useLiveUpdates(workspace.id, ['device', 'variables'], { devices: [device.id] });
+    useLiveUpdates(workspace.id, ['device', 'variables', 'alarms'], { devices: [device.id] });
 
     return (
         <AppLayout
@@ -104,6 +108,21 @@ export default function Show({
 
                 {canManage && <NewVariableForm action={`/devices/${device.id}/variables`} />}
             </section>
+
+            {alarms.length > 0 && (
+                <section className="flex flex-col gap-4">
+                    <div className="flex items-end justify-between gap-4">
+                        <h2 className="text-lg font-semibold tracking-tight">Latest alarms</h2>
+                        <Link
+                            href={`/workspaces/${workspace.id}/alarms?show=all&device=${device.id}`}
+                            className="text-sm font-medium text-emerald-700 hover:text-emerald-800"
+                        >
+                            All alarms
+                        </Link>
+                    </div>
+                    <AlarmList alarms={alarms} canManage={canManage} ofOneDevice />
+                </section>
+            )}
 
             <ConnectDevice device={device} variables={variables} mqtt={mqtt} />
 

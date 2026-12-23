@@ -1,3 +1,4 @@
+mod alarm;
 mod conversation;
 mod dashboard;
 mod device;
@@ -11,6 +12,7 @@ mod variable;
 mod widget;
 mod workspace;
 
+pub use alarm::{Alarm, AlarmDelivery, AlarmPolicy, Channel, DeliveryStatus};
 pub use conversation::{Call, CallState, Conversation, ConversationMessage, ConversationPolicy, Turn};
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};
 pub use device::{Device, DeviceFactory, DevicePolicy};

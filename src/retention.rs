@@ -3,6 +3,7 @@
 //! its readings forever.
 
 use laravel::ai;
+use laravel::db;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use tracing::info;
@@ -15,9 +16,16 @@ pub const RETENTION_DAYS: [i32; 5] = [7, 30, 90, 365, 730];
 /// How long the assistant's conversations are kept after their last message.
 const CONVERSATION_DAYS: i64 = 90;
 
-/// Deletes the readings each workspace no longer keeps, and old conversations with the assistant.
+/// How long alarms are kept after they cleared, and how many of a device. A value that keeps crossing
+/// a trigger's threshold raises one each time.
+const ALARM_DAYS: i64 = 365;
+const ALARMS_PER_DEVICE: i64 = 1000;
+
+/// Deletes the readings each workspace no longer keeps, old alarms, and old conversations with the
+/// assistant.
 pub async fn tick() -> laravel::Result<()> {
     ai::prune_conversations((24 * CONVERSATION_DAYS).hours()).await?;
+    prune_alarms().await?;
 
     let workspaces = Workspace::query()
         .filter(Workspace::retention_days.is_not_null())
@@ -50,6 +58,26 @@ pub async fn tick() -> laravel::Result<()> {
             info!(workspace = workspace.id, deleted, days, "deleted old readings");
         }
     }
+
+    Ok(())
+}
+
+async fn prune_alarms() -> laravel::Result<()> {
+    let cutoff = laravel::now().timestamp() - (24 * ALARM_DAYS).hours();
+    db::query!(
+        "DELETE FROM alarms
+         WHERE cleared_at < {cutoff}
+            OR id IN (
+                SELECT id FROM (
+                    SELECT id, row_number() OVER (PARTITION BY device_id ORDER BY id DESC) AS position
+                    FROM alarms
+                    WHERE cleared_at IS NOT NULL
+                ) AS cleared
+                WHERE position > {ALARMS_PER_DEVICE}
+            )"
+    )
+    .delete()
+    .await?;
 
     Ok(())
 }

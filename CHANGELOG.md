@@ -23,9 +23,16 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **History:** every variable has a history page with its average, lowest and highest value, a
   chart and its latest readings, over 1 hour, 24 hours, 7, 30 or 90 days. Dashboard charts choose
   among the same periods, and the CSV export can be limited to one.
+- **Alarms:** every time a trigger's condition holds is now an alarm with its own history: the value
+  that raised it, how long it lasted, and whether its alerts arrived. Owners and admins acknowledge
+  the ones they take care of, and the navigation counts the rest. A trigger no longer needs an email
+  address or webhook. See [docs/automations.md](docs/automations.md#alarms).
 
 ### Changed
 
+- Alerts are stored before they're sent and tried again for over eight hours, so neither a restart
+  nor a mail server or webhook that is down loses them. Webhooks get an `X-WireFleet-Delivery`
+  header with an ID that stays the same when an alert is sent again, and the alarm in their body.
 - Charts draw every reading of their period: the average, over a band from the lowest to the
   highest value. Before, they silently showed only the newest 500 readings of the last 24 hours.
   The line now breaks where a device sent nothing.
@@ -50,6 +57,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   longer acknowledged, so devices send them again instead of losing them.
 - A device's status turns to offline on an open page, even when nothing else changes.
 - A device's new token or certificate stays on the page when the device reports values meanwhile.
+- A problem with one trigger, such as a server error while it alerts, no longer keeps the device's
+  other triggers from being checked.
 - Text values with a NUL character are refused instead of causing a server error.
 - Float values beyond ±1e300 are refused. The database couldn't return the largest ones, which broke
   every page that shows the device.

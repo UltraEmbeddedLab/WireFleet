@@ -1,7 +1,9 @@
+use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::ValidatesRequest;
 
+use crate::alarms;
 use crate::http::handlers::workspaces;
 use crate::models::Trigger;
 
@@ -20,9 +22,14 @@ impl ValidatesRequest for Activation {
 /// alerts if the condition holds by then.
 pub async fn update(mut trigger: Trigger, Valid(input): Valid<Activation>) -> laravel::Result<Redirect> {
     let workspace = workspaces::triggers::workspace_of(&trigger).await?;
-    update!(trigger {
-        enabled: input.enabled,
-        firing: false,
+    db::transaction(async |_| {
+        alarms::end(vec![trigger.id]).await?;
+        update!(trigger {
+            enabled: input.enabled,
+            firing: false,
+        })
+        .await?;
+        Ok(())
     })
     .await?;
 

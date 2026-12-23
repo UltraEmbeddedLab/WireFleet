@@ -6,10 +6,11 @@ use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
+use app::alarms::TriggerFired;
 use app::models::{
-    Condition, Device, Membership, Permission, Trigger, User, ValueType, Variable, Workspace, WorkspaceRole,
+    AlarmDelivery, Condition, DeliveryStatus, Device, Membership, Permission, Trigger, User, ValueType, Variable,
+    Workspace, WorkspaceRole,
 };
-use app::triggers::TriggerFired;
 use sha2::Sha256;
 
 const TOKEN: &str = "wfd_trigger-token";
@@ -74,12 +75,35 @@ async fn webhooks_sent(http: &HttpFake, count: usize) {
     http.assert_sent_count(count);
 }
 
+/// Reports values, and waits until the alerts they caused went out.
 async fn report(app: &Application, values: serde_json::Value) {
     app.post("/api/v1/values")
         .header("authorization", format!("Bearer {TOKEN}"))
         .json(values)
         .await
         .assert_ok();
+    alerts_sent().await;
+}
+
+/// Checks devices with offline triggers, and waits until the alerts went out.
+async fn check_presence(app: &Application) -> laravel::Result<()> {
+    app.tick("triggers").await?;
+    alerts_sent().await;
+    Ok(())
+}
+
+async fn alerts_sent() {
+    for _ in 0..200 {
+        let pending = AlarmDelivery::query()
+            .filter(AlarmDelivery::status.eq(DeliveryStatus::Pending))
+            .exists()
+            .await;
+        if !pending.expect("the stored alerts") {
+            return;
+        }
+        task::sleep(10.milliseconds()).await;
+    }
+    panic!("alerts are still waiting");
 }
 
 #[laravel::test]
@@ -180,13 +204,6 @@ async fn triggers_must_fit_their_variable(app: Application) -> laravel::Result<(
     ])
     .await
     .assert_invalid(&["variable_id"]);
-    store(vec![
-        ("condition", "equals".into()),
-        ("variable_id", relay.id.to_string()),
-        ("threshold", "true".into()),
-    ])
-    .await
-    .assert_invalid(&["email"]);
     store(vec![
         ("condition", "equals".into()),
         ("variable_id", relay.id.to_string()),
@@ -292,24 +309,24 @@ async fn offline_triggers_alert_when_devices_go_quiet(app: Application) -> larav
         last_seen_at: Some(laravel::now().timestamp() - 2.minutes())
     })
     .await?;
-    app.tick("triggers").await?;
+    check_presence(&app).await?;
     mail.assert_nothing_sent();
 
     update!(device {
         last_seen_at: Some(laravel::now().timestamp() - 10.minutes())
     })
     .await?;
-    app.tick("triggers").await?;
-    app.tick("triggers").await?;
+    check_presence(&app).await?;
+    check_presence(&app).await?;
     mail.assert_sent_times::<TriggerFired>(1);
 
     report(&app, json!({ "relay": true })).await;
-    app.tick("triggers").await?;
+    check_presence(&app).await?;
     update!(device {
         last_seen_at: Some(laravel::now().timestamp() - 10.minutes())
     })
     .await?;
-    app.tick("triggers").await?;
+    check_presence(&app).await?;
     mail.assert_sent_times::<TriggerFired>(2);
 
     Ok(())
@@ -370,11 +387,7 @@ async fn managers_edit_triggers_and_their_webhooks(app: Application) -> laravel:
 
     let mut removing = below("");
     removing.push(("remove_webhook", "1".to_owned()));
-    edit(removing).await.assert_invalid(&["email"]);
-    let mut replacing = below("");
-    replacing.push(("remove_webhook", "1".to_owned()));
-    replacing[3].1 = user.email.clone();
-    edit(replacing).await.assert_redirect();
+    edit(removing).await.assert_redirect();
     let removed = Trigger::find_or_fail(trigger.id).await?;
     assert_eq!(removed.webhook_url, None);
     assert!(removed.webhook_secret.is_none());
@@ -458,9 +471,9 @@ async fn triggers_can_alert_when_their_condition_clears(app: Application) -> lar
         last_seen_at: Some(laravel::now().timestamp() - 10.minutes())
     })
     .await?;
-    app.tick("triggers").await?;
+    check_presence(&app).await?;
     report(&app, json!({ "temperature": 26 })).await;
-    app.tick("triggers").await?;
+    check_presence(&app).await?;
     mail.assert_sent_where::<TriggerFired>(|sent| {
         sent.has_to("presence@example.com") && sent.subject().ends_with("is back online")
     });

@@ -23,6 +23,8 @@ export interface Workspace {
     dashboards_count?: number;
     templates_count?: number;
     firmwares_count?: number;
+    /** The active alarms nobody acknowledged yet. */
+    alarms_count?: number;
     /** How long the workspace keeps readings, in days; forever when null. */
     retention_days?: number | null;
     /** Whether members may use the assistant, which sends what it looks up to an AI provider. */
@@ -190,6 +192,45 @@ export interface Trigger {
     fired_at: string | null;
     created_at: string;
     updated_at: string;
+}
+
+/** One time a trigger's condition held. */
+export interface Alarm {
+    id: number;
+    workspace_id: number;
+    device_id: string;
+    /** The trigger that raised it, unless it was removed since. */
+    trigger_id: number | null;
+    title: string;
+    /** The value that raised it; a device that went offline has none. */
+    value: unknown;
+    started_at: string;
+    cleared_at: string | null;
+    acknowledged_at: string | null;
+    acknowledged_by_name: string | null;
+    device: Device;
+    deliveries: AlarmDelivery[];
+}
+
+/** An alert about an alarm, for one receiver. */
+export interface AlarmDelivery {
+    id: number;
+    channel: 'email' | 'webhook';
+    status: 'pending' | 'sent' | 'failed';
+    attempts: number;
+    next_attempt_at: string;
+    last_error: string | null;
+    sent_at: string | null;
+}
+
+/** One page of a longer list. */
+export interface Paginated<T> {
+    data: T[];
+    from: number | null;
+    to: number | null;
+    total: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
 }
 
 export interface Schedule {
