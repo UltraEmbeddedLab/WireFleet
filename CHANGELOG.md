@@ -16,7 +16,10 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **Members:** a Members page lists who is in a workspace. Owners and admins add people who
   have an account by email, change roles and remove members; admins can't make or touch owners.
   Anyone can leave, and a workspace always keeps at least one owner.
-
+- **Assistant:** ask about a workspace's devices, their history and automations in plain language.
+  It can prepare commands, which are sent only once an owner or admin approves them. It is off
+  until the server has an AI provider (`AI_PROVIDER`, with a local Ollama model as an option) and
+  the workspace turns it on in its settings. See [docs/assistant.md](docs/assistant.md).
 - **History:** every variable has a history page with its average, lowest and highest value, a
   chart and its latest readings, over 1 hour, 24 hours, 7, 30 or 90 days. Dashboard charts choose
   among the same periods, and the CSV export can be limited to one.

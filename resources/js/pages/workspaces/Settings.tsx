@@ -8,6 +8,7 @@ import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
 import WorkspaceAvatar from '@/components/WorkspaceAvatar';
 import AppLayout from '@/layouts/AppLayout';
+import { providerName } from '@/lib/providers';
 import type { Workspace } from '@/types';
 
 interface Props {
@@ -16,9 +17,11 @@ interface Props {
     retentionDays: number[];
     /** Only owners may delete a workspace. */
     canDelete: boolean;
+    /** The AI provider the server is set up to use; null without one. */
+    aiProvider: string | null;
 }
 
-export default function Settings({ workspace, retentionDays, canDelete }: Props) {
+export default function Settings({ workspace, retentionDays, canDelete, aiProvider }: Props) {
     return (
         <AppLayout
             title="Settings"
@@ -63,6 +66,11 @@ export default function Settings({ workspace, retentionDays, canDelete }: Props)
                                     CSV from its device's page first if you need them. A device reporting every 10
                                     seconds adds over 8,000 readings a day for each of its variables.
                                 </p>
+                                <Assistant
+                                    enabled={workspace.assistant_enabled ?? false}
+                                    provider={aiProvider}
+                                    error={errors.assistant_enabled}
+                                />
                                 <div className="flex items-center justify-end gap-3">
                                     {recentlySuccessful && <span className="text-sm text-emerald-700">Saved.</span>}
                                     <PrimaryButton type="submit" disabled={processing}>
@@ -90,6 +98,30 @@ export default function Settings({ workspace, retentionDays, canDelete }: Props)
                 )}
             </div>
         </AppLayout>
+    );
+}
+
+function Assistant({ enabled, provider, error }: { enabled: boolean; provider: string | null; error?: string }) {
+    return (
+        <div className="flex flex-col gap-1.5 border-t border-zinc-200 pt-5">
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-zinc-900">
+                <input
+                    type="checkbox"
+                    name="assistant_enabled"
+                    value="1"
+                    defaultChecked={enabled && provider !== null}
+                    disabled={provider === null}
+                    className="size-4 rounded border-zinc-300 accent-emerald-600"
+                />
+                Let members use the assistant
+            </label>
+            <p className="text-sm text-zinc-500">
+                {provider === null
+                    ? 'This server has no AI provider yet. Whoever runs it can add one; the documentation explains how.'
+                    : `It answers questions about this workspace. What members write, and the names, values and history it looks up, are sent to ${providerName(provider)}. Commands to devices always wait for an approval.`}
+            </p>
+            {error && <p className="text-sm text-red-700">{error}</p>}
+        </div>
     );
 }
 

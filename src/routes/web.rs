@@ -1,11 +1,12 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
+use laravel::rate_limit::Limit;
 use laravel::routing::resource;
 
 use crate::http::handlers::{
-    dashboard, dashboards, devices, new_password, password_reset_link, registration, schedules, session, templates,
-    triggers, variables, welcome, workspaces,
+    conversations, dashboard, dashboards, devices, new_password, password_reset_link, registration, schedules, session,
+    templates, triggers, variables, welcome, workspaces,
 };
 
 pub fn routes(route: &mut Router) {
@@ -54,6 +55,14 @@ pub fn routes(route: &mut Router) {
         resource!(variables::readings);
         resource!(workspaces::members);
         resource!(workspaces::settings).single();
+        resource!(workspaces::conversations).shallow();
+        // Every message costs money at the AI provider...
+        route
+            .middleware(Throttle::per_minute(10).and(Limit::per_day(200)).bucket("assistant"))
+            .group(|route| {
+                resource!(conversations::messages);
+                resource!(conversations::decision).single();
+            });
     });
 
     route.fallback(async || laravel::abort(404));

@@ -4,6 +4,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::ai;
 use crate::models::{User, Workspace, WorkspacePolicy};
 use crate::retention::RETENTION_DAYS;
 
@@ -14,6 +15,7 @@ pub struct WorkspaceSettings {
     name: String,
     /// How many days to keep readings; none keeps them forever.
     retention_days: Option<i32>,
+    assistant_enabled: Option<bool>,
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, mut workspace: Workspace) -> laravel::Result<Page> {
@@ -31,7 +33,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, mut workspace: Works
 
     Ok(inertia::render(
         "workspaces/Settings",
-        props! { workspace, "retentionDays" => RETENTION_DAYS, "canDelete" => can_delete },
+        props! { workspace, "retentionDays" => RETENTION_DAYS, "canDelete" => can_delete, "aiProvider" => ai::provider() },
     ))
 }
 
@@ -40,9 +42,15 @@ pub async fn update(mut workspace: Workspace, Valid(input): Valid<WorkspaceSetti
         invalid!(retention_days => "Choose one of the offered periods.");
     }
 
+    let assistant_enabled = input.assistant_enabled.unwrap_or(false);
+    if assistant_enabled && ai::provider().is_none() {
+        invalid!(assistant_enabled => "This server has no AI provider yet.");
+    }
+
     update!(workspace {
         name: input.name,
         retention_days: input.retention_days,
+        assistant_enabled,
     })
     .await?;
 

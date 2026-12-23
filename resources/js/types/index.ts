@@ -25,6 +25,8 @@ export interface Workspace {
     firmwares_count?: number;
     /** How long the workspace keeps readings, in days; forever when null. */
     retention_days?: number | null;
+    /** Whether members may use the assistant, which sends what it looks up to an AI provider. */
+    assistant_enabled?: boolean;
     join?: { role: WorkspaceRole };
 }
 
@@ -79,7 +81,37 @@ export interface SharedProps {
     [key: string]: unknown;
     name: string;
     status: string | null;
+    /** Whether the server has an AI provider for the assistant. */
+    assistant: boolean;
     auth: { user: User | null; workspaces: Workspace[] };
+}
+
+export interface Conversation {
+    id: string;
+    workspace_id: number;
+    title: string;
+    created_at: string;
+    updated_at: string;
+}
+
+/** One message of a conversation with the assistant. */
+export interface ConversationTurn {
+    id: number;
+    from_member: boolean;
+    text: string;
+    calls: ToolCall[];
+}
+
+/** A tool the assistant used, or a command it wants to send. */
+export interface ToolCall {
+    id: string;
+    tool: string;
+    state: 'waiting' | 'done' | 'declined' | 'failed';
+    problem: string | null;
+    /** The variable the call is about, with its device. */
+    variable: Variable | null;
+    /** The value of a command. */
+    value: unknown;
 }
 
 export type WidgetKind = 'value' | 'chart' | 'meter' | 'status' | 'switch' | 'input';

@@ -12,6 +12,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_envs([
             ("APP_ENV", "testing"),
             ("APP_DEBUG", "true"),
+            // Tests fake the assistant; one that forgets to must not reach a paid provider...
+            ("AI_PROVIDER", "ollama"),
+            ("OLLAMA_URL", "http://127.0.0.1:9"),
             ("BCRYPT_ROUNDS", "4"),
             ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),

@@ -6,6 +6,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.id();
             table.string("name");
             table.integer("retention_days").nullable();
+            table.boolean("assistant_enabled").default(false);
             table.timestamps();
         })
         .await?;

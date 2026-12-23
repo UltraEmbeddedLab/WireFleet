@@ -1,3 +1,4 @@
+mod conversation;
 mod dashboard;
 mod device;
 mod firmware;
@@ -10,6 +11,7 @@ mod variable;
 mod widget;
 mod workspace;
 
+pub use conversation::{Call, CallState, Conversation, ConversationMessage, ConversationPolicy, Turn};
 pub use dashboard::{Dashboard, DashboardFactory, DashboardPolicy};
 pub use device::{Device, DeviceFactory, DevicePolicy};
 pub use firmware::{Firmware, FirmwarePolicy, FirmwareState};

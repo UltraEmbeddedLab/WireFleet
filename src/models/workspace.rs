@@ -12,6 +12,9 @@ pub struct Workspace {
     pub name: String,
     /// How long the workspace keeps readings, in days; forever without a limit.
     pub retention_days: Option<i32>,
+    /// Whether members may use the assistant, which sends what it looks up to an AI provider.
+    #[default]
+    pub assistant_enabled: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

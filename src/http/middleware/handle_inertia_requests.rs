@@ -2,6 +2,7 @@ use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::ai;
 use crate::models::{User, Workspace};
 
 pub struct HandleInertiaRequests;
@@ -17,6 +18,7 @@ impl inertia::Middleware for HandleInertiaRequests {
         Ok(props! {
             name => laravel::config().app.name.clone(),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
+            assistant => ai::provider().is_some(),
             auth => json!({ "user": user, "workspaces": workspaces }),
         })
     }

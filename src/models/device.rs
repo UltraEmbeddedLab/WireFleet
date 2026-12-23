@@ -2,7 +2,7 @@ use laravel::auth::{Access, Authenticatable, policy};
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::str::{self, Uuid};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use sha2::{Digest, Sha256};
 
 use crate::models::{FirmwareState, User, Variable, Workspace, WorkspaceRole};
@@ -55,6 +55,14 @@ impl Authenticatable for Device {
 }
 
 impl Device {
+    /// How long after its last message a device still counts as online.
+    const ONLINE_MINUTES: i64 = 5;
+
+    pub fn is_online(&self, now: Timestamp) -> bool {
+        self.last_seen_at
+            .is_some_and(|seen| now - Self::ONLINE_MINUTES.minutes() < seen)
+    }
+
     // Prefixed so leaked tokens are easy to spot in logs and secret scanners...
     pub fn generate_token() -> String {
         format!("wfd_{}", str::random(40))

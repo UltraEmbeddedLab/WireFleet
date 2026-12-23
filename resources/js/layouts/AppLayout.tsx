@@ -12,6 +12,7 @@ import {
     Menu,
     Plus,
     Settings,
+    Sparkles,
     Users,
     X,
 } from 'lucide-react';
@@ -187,6 +188,15 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
                                     >
                                         Schedules
                                     </NavItem>
+                                    {props.assistant && workspace.assistant_enabled && (
+                                        <NavItem
+                                            href={`/workspaces/${workspace.id}/conversations`}
+                                            icon={Sparkles}
+                                            active={url.includes('/conversations')}
+                                        >
+                                            Assistant
+                                        </NavItem>
+                                    )}
                                     <NavItem
                                         href={`/workspaces/${workspace.id}/members`}
                                         icon={Users}

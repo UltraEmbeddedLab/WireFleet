@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 
+use laravel::ai::Schema;
 use laravel::db;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// How far back a history goes. The steps give every period about 300 points.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Enum, Schema)]
 pub enum Period {
     #[serde(rename = "1h")]
     Hour,
