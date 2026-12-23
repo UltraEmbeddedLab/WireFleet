@@ -52,7 +52,7 @@ async fn setup() -> laravel::Result<Setup> {
 fn change(device: &Device) -> Change {
     Change {
         workspace_id: device.workspace_id,
-        device_id: device.id,
+        device_id: Some(device.id),
     }
 }
 

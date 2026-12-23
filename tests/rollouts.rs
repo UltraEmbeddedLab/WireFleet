@@ -9,6 +9,7 @@ use wirefleet_mqtt::client::{Client, Events};
 use wirefleet_mqtt::packet::{Connect, ProtocolVersion};
 
 use app::firmware::record_status;
+use app::live::{Change, Changes};
 use app::models::{
     AuditEntry, Device, Firmware, FirmwareState, Membership, Rollout, RolloutDevice, RolloutDeviceState, RolloutState,
     User, Workspace, WorkspaceRole,
@@ -198,11 +199,14 @@ async fn a_rollout_pauses_when_devices_fail_until_someone_resumes_it(app: Applic
         .acting_as(&setup.user)
         .await
         .assert_redirect();
-    assert_eq!(states().await?, [Failed, Updated, Skipped, Skipped]);
+    assert_eq!(states().await?, [Failed, Updated, Skipped, Updating]);
     assert_eq!(Rollout::find_or_fail(rollout.id).await?.state, RolloutState::Canceled);
     assert_eq!(Device::find_or_fail(setup.devices[2].id).await?.firmware_id, None);
     let installing = Device::find_or_fail(setup.devices[3].id).await?;
     assert_eq!(installing.firmware_state, Some(FirmwareState::Installing));
+    setup.succeeds(4).await?;
+    assert_eq!(states().await?, [Failed, Updated, Skipped, Updated]);
+    assert_eq!(Rollout::find_or_fail(rollout.id).await?.state, RolloutState::Canceled);
 
     let actions: Vec<String> = AuditEntry::query()
         .order_by(AuditEntry::id.asc())
@@ -260,6 +264,77 @@ async fn devices_that_hang_or_are_taken_out_do_not_hold_up_a_rollout(app: Applic
 }
 
 #[laravel::test]
+async fn updates_picked_by_hand_say_nothing_about_a_rollout(app: Application) -> laravel::Result<()> {
+    let mut setup = Setup::new(&app, WorkspaceRole::Admin, 4).await?;
+    setup.connect(4).await?;
+    let rollout = setup.start(&app, "3", "1").await?;
+    let other = create!(setup.workspace.firmwares() {
+        version: "1.2.0",
+        size: 4,
+        sha256: "1".repeat(64),
+    })
+    .await?;
+
+    // The rollout has yet to prove that the update works...
+    setup.succeeds(4).await?;
+    app.tick("rollouts").await?;
+    assert_eq!(states().await?, [Updating, Waiting, Waiting, Updated]);
+
+    let pick = async |firmware: &Firmware| {
+        app.put(format!("/devices/{}/firmware", setup.devices[0].id))
+            .acting_as(&setup.user)
+            .form([("firmware_id", firmware.id.to_string())])
+            .await
+            .assert_redirect();
+    };
+    pick(&setup.firmware).await;
+    assert_eq!(states().await?, [Updating, Waiting, Waiting, Updated]);
+    pick(&other).await;
+    assert_eq!(states().await?, [Skipped, Updating, Waiting, Updated]);
+    setup.fails(1).await?;
+    app.tick("rollouts").await?;
+    assert_eq!(states().await?, [Skipped, Updating, Waiting, Updated]);
+    assert_eq!(Rollout::find_or_fail(rollout.id).await?.state, RolloutState::Running);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn open_pages_learn_of_every_change_to_a_rollout(app: Application) -> laravel::Result<()> {
+    let setup = Setup::new(&app, WorkspaceRole::Admin, 1).await?;
+    let mut changes = app.resolve::<Changes>().await.subscribe();
+    let mut announced = || {
+        let change = changes.try_recv().ok();
+        while changes.try_recv().is_ok() {}
+        change
+    };
+    let expected = Some(Change {
+        workspace_id: setup.workspace.id,
+        device_id: None,
+    });
+
+    let rollout = setup.start(&app, "1", "1").await?;
+    assert_eq!(announced(), expected);
+    for enabled in ["0", "1"] {
+        app.put(format!("/rollouts/{}/activation", rollout.id))
+            .acting_as(&setup.user)
+            .form([("enabled", enabled)])
+            .await
+            .assert_redirect();
+        assert_eq!(announced(), expected);
+    }
+    app.tick("rollouts").await?;
+    assert_eq!(announced(), None);
+    app.delete(format!("/rollouts/{}", rollout.id))
+        .acting_as(&setup.user)
+        .await
+        .assert_redirect();
+    assert_eq!(announced(), expected);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_rollout_needs_devices_that_are_free(app: Application) -> laravel::Result<()> {
     let mut setup = Setup::new(&app, WorkspaceRole::Admin, 2).await?;
     setup.connect(1).await?;
@@ -305,9 +380,12 @@ async fn a_rollout_needs_devices_that_are_free(app: Application) -> laravel::Res
 #[laravel::test]
 async fn removing_a_firmware_ends_what_waits_for_it(app: Application) -> laravel::Result<()> {
     storage::fake("local")?;
-    let mut setup = Setup::new(&app, WorkspaceRole::Admin, 2).await?;
-    setup.connect(1).await?;
-    let rollout = setup.start(&app, "1", "1").await?;
+    let mut setup = Setup::new(&app, WorkspaceRole::Admin, 5).await?;
+    setup.connect(4).await?;
+    let rollout = setup.start(&app, "3", "1").await?;
+    setup.succeeds(1).await?;
+    setup.report(3, json!({ "state": "installing" })).await?;
+    setup.report(4, json!({ "state": "installing" })).await?;
 
     app.delete(format!("/firmware/{}", setup.firmware.id))
         .acting_as(&setup.user)
@@ -317,9 +395,19 @@ async fn removing_a_firmware_ends_what_waits_for_it(app: Application) -> laravel
     let rollout = Rollout::find_or_fail(rollout.id).await?;
     assert_eq!(rollout.state, RolloutState::Canceled);
     assert_eq!(rollout.version, "1.1.0");
-    assert_eq!(states().await?, [Skipped, Skipped]);
-    let device = Device::find_or_fail(setup.devices[0].id).await?;
+    assert_eq!(states().await?, [Updated, Skipped, Updating, Updating, Skipped]);
+    let device = Device::find_or_fail(setup.devices[1].id).await?;
     assert_eq!(device.firmware_state, None);
+
+    // Those that already installed it still tell how it went...
+    setup.succeeds(3).await?;
+    setup
+        .report(4, json!({ "state": "running", "version": "1.0.0" }))
+        .await?;
+    assert_eq!(states().await?, [Updated, Skipped, Updated, Failed, Skipped]);
+    let device = Device::find_or_fail(setup.devices[3].id).await?;
+    assert_eq!(device.firmware_state, Some(FirmwareState::Failed));
+    assert!(device.firmware_error.is_some());
 
     Ok(())
 }

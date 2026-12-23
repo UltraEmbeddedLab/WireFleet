@@ -115,7 +115,7 @@ export default function Show({ workspace, rollout, tally, devices, canManage }: 
 function explain(rollout: Rollout, tally: RolloutTally) {
     switch (rollout.state) {
         case 'running':
-            return tally.updated === 0
+            return tally.proven === 0
                 ? 'One device goes first. The others follow once it runs the new version.'
                 : `Up to ${rollout.at_a_time} at a time, as soon as they are connected.`;
         case 'paused':

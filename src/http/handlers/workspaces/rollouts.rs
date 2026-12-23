@@ -34,22 +34,9 @@ pub async fn store(
     let Some(firmware) = firmware else {
         invalid!(firmware_id => "The selected firmware is invalid.");
     };
-    let devices = rollouts::candidates(&workspace, &firmware, input.tag.as_deref()).await?;
-    if devices.is_empty() {
-        invalid!(tag => format!("No device is left to update to {}.", firmware.version));
-    }
-    if rollouts::already_in_one(&devices).await? > 0 {
-        invalid!(tag => "Some of these devices are in a rollout that isn't over yet.");
-    }
-
-    let details = format!(
-        "{}{}, {} at a time, pausing after {}",
-        count(devices.len(), "device"),
-        input
-            .tag
-            .as_ref()
-            .map(|tag| format!(" tagged {tag}"))
-            .unwrap_or_default(),
+    let tagged = input.tag.as_ref().map(|tag| format!(" tagged {tag}"));
+    let pace = format!(
+        "{} at a time, pausing after {}",
         input.at_a_time,
         count(usize::try_from(input.pause_after)?, "failure"),
     );
@@ -58,7 +45,8 @@ pub async fn store(
         at_a_time: input.at_a_time,
         pause_after: input.pause_after,
     };
-    let rollout = rollouts::start(&workspace, &firmware, &devices, plan).await?;
+    let (rollout, devices) = rollouts::start(&workspace, &firmware, plan).await?;
+    let details = format!("{}{}, {pace}", count(devices, "device"), tagged.unwrap_or_default());
     let action = Action::RolloutStarted;
     audit::record(&user, workspace.id, action, &rollout.version, &details).await?;
 

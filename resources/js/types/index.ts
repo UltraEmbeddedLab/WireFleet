@@ -382,7 +382,10 @@ export interface Rollout {
 }
 
 /** How many devices of a rollout are in each state. */
-export type RolloutTally = Record<RolloutDevice['state'], number>;
+export type RolloutTally = Record<RolloutDevice['state'], number> & {
+    /** The updated devices that the rollout itself updated. */
+    proven: number;
+};
 
 export interface RolloutDevice {
     id: number;

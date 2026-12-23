@@ -7,8 +7,8 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::live::Changes;
 use crate::models::{User, Workspace, WorkspacePolicy};
 
-/// Streams which devices of a workspace changed, so open pages refresh what they show. A page that
-/// fell too far behind gets an event without a device and refreshes everything.
+/// Streams which devices of a workspace changed, so open pages refresh what they show. Every page
+/// refreshes on an event without a device, which one that fell too far behind also gets.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     changes: Inject<Changes>,
@@ -21,7 +21,11 @@ pub async fn show(
         loop {
             match changes.recv().await {
                 Ok(change) if change.workspace_id == workspace.id => {
-                    sender.send(Json(json!({ "device": change.device_id }))).await?;
+                    let event = match change.device_id {
+                        Some(device_id) => json!({ "device": device_id }),
+                        None => json!({}),
+                    };
+                    sender.send(Json(event)).await?;
                 }
                 Ok(_) => {}
                 Err(RecvError::Lagged(_)) => sender.send(Json(json!({}))).await?,

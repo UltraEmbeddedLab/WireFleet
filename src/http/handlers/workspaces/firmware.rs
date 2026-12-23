@@ -7,7 +7,9 @@ use laravel::storage;
 use laravel::validation::invalid;
 use sha2::{Digest, Sha256};
 
-use crate::models::{Action, Device, Firmware, FirmwarePolicy, Rollout, User, Workspace, WorkspacePolicy};
+use crate::models::{
+    Action, Device, Firmware, FirmwarePolicy, FirmwareState, Rollout, User, Workspace, WorkspacePolicy,
+};
 use crate::rollouts::{self, Tally};
 use crate::{audit, firmware};
 
@@ -79,8 +81,8 @@ pub async fn store(
     Ok(redirect!(index, workspace.id))
 }
 
-/// Deletes a firmware, and its image once no firmware uses it. Devices that run it keep running
-/// it, and those that should update to it don't anymore.
+/// Deletes a firmware, and its image once no firmware uses it. Devices that run it or already
+/// install it keep it, and those that should update to it don't anymore.
 pub async fn destroy(Authenticated(user): Authenticated<User>, firmware: Firmware) -> laravel::Result<Redirect> {
     user.authorize(FirmwarePolicy::delete, &firmware).await?;
 
@@ -91,7 +93,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, firmware: Firmwar
         audit::record(&user, workspace_id, Action::RolloutCanceled, &version, "").await?;
     }
     for device in Device::query()
-        .filter(Device::firmware_id.eq(firmware.id))
+        .filter(Device::firmware_id.eq(firmware.id) & Device::firmware_state.ne(Some(FirmwareState::Installing)))
         .get()
         .await?
     {

@@ -33,7 +33,8 @@ once. Owners and admins start one on the Firmware page.
 - A device that doesn't finish within an hour counts as failed.
 - Resuming doesn't try failed devices again. Update those from their own page.
 - Canceling leaves the devices that didn't install the firmware yet on their version, and so does
-  removing the firmware.
+  removing the firmware. Those that already install it finish.
+- Picking another firmware for a device, or canceling its update, takes it out of the rollout.
 - A device is in one rollout at a time.
 
 ## Raspberry Pi Pico 2 W

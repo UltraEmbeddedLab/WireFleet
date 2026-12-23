@@ -78,8 +78,9 @@ enum Reported {
     Failed,
 }
 
-/// Asks a device to update to a firmware.
+/// Asks a device to update to a firmware someone picked for it.
 pub async fn start(mut device: Device, firmware: &Firmware) -> laravel::Result<()> {
+    rollouts::take_out(&device, Some(firmware)).await?;
     assign(&mut device, firmware).await?;
     announce(&device, firmware).await?;
     live::device_changed(&device).await;
@@ -109,6 +110,7 @@ pub async fn announce(device: &Device, firmware: &Firmware) -> laravel::Result<(
 
 /// Stops asking a device to update.
 pub async fn cancel(mut device: Device) -> laravel::Result<()> {
+    rollouts::take_out(&device, None).await?;
     clear(&mut device).await?;
     live::device_changed(&device).await;
 
@@ -191,6 +193,22 @@ pub async fn record_status(mut device: Device, status: &[u8]) -> laravel::Result
                         firmware_state: Some(FirmwareState::Failed),
                         firmware_progress: None::<i32>,
                         firmware_error: Some(error),
+                    })
+                    .await?
+                }
+                // The firmware was removed while the device installed it...
+                None if installing => {
+                    let failed = device.firmware_version.as_ref() == Some(&version);
+                    let error = format!("The new firmware didn't start, so the device went back to {version}.");
+                    update!(device {
+                        firmware_version: Some(version),
+                        firmware_state: Some(if failed {
+                            FirmwareState::Failed
+                        } else {
+                            FirmwareState::Updated
+                        }),
+                        firmware_progress: None::<i32>,
+                        firmware_error: failed.then_some(error),
                     })
                     .await?
                 }
