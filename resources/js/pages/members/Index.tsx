@@ -292,7 +292,7 @@ function MemberRow({ workspace, member, isYou, can, assignable, onRemove }: Memb
                 </span>
                 <span className="truncate text-sm text-zinc-500">{member.email}</span>
             </div>
-            <span className="hidden text-xs text-zinc-400 md:block">
+            <span className="hidden text-xs text-zinc-500 md:block">
                 Joined {new Date(member.join.created_at).toLocaleDateString()}
             </span>
             {can.update ? (
@@ -316,7 +316,7 @@ function MemberRow({ workspace, member, isYou, can, assignable, onRemove }: Memb
                     <button
                         type="button"
                         onClick={onRemove}
-                        className="rounded-lg p-2 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                        className="rounded-lg p-2 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                         aria-label={isYou ? 'Leave workspace' : `Remove ${member.name}`}
                         title={isYou ? 'Leave workspace' : 'Remove'}
                     >

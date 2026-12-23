@@ -68,7 +68,7 @@ export default function Index({ workspace, firmwares, devices, rollouts, tallies
                                         method="delete"
                                         as="button"
                                         onBefore={() => confirm(`Delete the firmware ${firmware.version}?`)}
-                                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                                         aria-label={`Delete ${firmware.version}`}
                                         title="Delete firmware"
                                     >

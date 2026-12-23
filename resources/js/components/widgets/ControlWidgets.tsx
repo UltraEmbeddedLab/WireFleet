@@ -21,6 +21,7 @@ export function PendingNote({ variable }: { variable: Variable }) {
 
 export function SwitchControl({ variable, canControl }: { variable: Variable; canControl: boolean }) {
     const [sending, setSending] = useState(false);
+    const [error, setError] = useState<string | null>(null);
     const target = isPending(variable) ? variable.desired_value : variable.last_value;
     const on = target === true;
 
@@ -28,7 +29,13 @@ export function SwitchControl({ variable, canControl }: { variable: Variable; ca
         router.put(
             `/variables/${variable.id}/desired-value`,
             { value: !on },
-            { preserveScroll: true, onStart: () => setSending(true), onFinish: () => setSending(false) },
+            {
+                preserveScroll: true,
+                onStart: () => setSending(true),
+                onSuccess: () => setError(null),
+                onError: (errors) => setError(errors.value ?? 'The value was rejected.'),
+                onFinish: () => setSending(false),
+            },
         );
     };
 
@@ -48,6 +55,7 @@ export function SwitchControl({ variable, canControl }: { variable: Variable; ca
                 />
             </button>
             <span className="text-sm font-medium">{on ? 'On' : 'Off'}</span>
+            {error && <p className="text-sm text-red-600">{error}</p>}
             <PendingNote variable={variable} />
         </div>
     );

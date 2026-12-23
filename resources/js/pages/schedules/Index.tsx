@@ -122,7 +122,7 @@ function ScheduleRow({ schedule, variable, canManage }: RowProps) {
                         method="delete"
                         as="button"
                         onBefore={() => confirm(`Remove the schedule "${title}"?`)}
-                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                         aria-label={`Remove ${title}`}
                         title="Remove schedule"
                     >
@@ -164,7 +164,7 @@ function ScheduleForm({ workspace, variables, onClose }: FormProps) {
                         <button
                             type="button"
                             onClick={onClose}
-                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100"
                             aria-label="Close"
                         >
                             <X className="size-4" />

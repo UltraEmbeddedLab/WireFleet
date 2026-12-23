@@ -90,7 +90,7 @@ export function CertificateSetting({ device, enabled }: { device: Device; enable
                                 <button
                                     type="button"
                                     onClick={() => setSigning(false)}
-                                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100"
+                                    className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100"
                                     aria-label="Close"
                                 >
                                     <X className="size-4" />

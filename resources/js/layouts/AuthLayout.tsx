@@ -1,4 +1,4 @@
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
@@ -18,6 +18,7 @@ const highlights = [
 export default function AuthLayout({ title, description, children }: Props) {
     return (
         <div className="grid min-h-screen bg-white lg:grid-cols-2">
+            <Head title={title} />
             <aside className="relative hidden overflow-hidden bg-zinc-950 p-12 text-white lg:flex lg:flex-col lg:justify-between">
                 <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgb(255_255_255/0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgb(255_255_255/0.04)_1px,transparent_1px)] bg-size-[40px_40px]" />
                 <div className="pointer-events-none absolute -top-32 -left-32 size-96 rounded-full bg-cyan-500/20 blur-3xl" />

@@ -187,7 +187,7 @@ function TriggerRow({ trigger, device, variable, secret, canManage, onEdit }: Ro
                     <button
                         type="button"
                         onClick={onEdit}
-                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-700"
                         aria-label={`Edit ${title}`}
                         title="Edit trigger"
                     >
@@ -198,7 +198,7 @@ function TriggerRow({ trigger, device, variable, secret, canManage, onEdit }: Ro
                         method="delete"
                         as="button"
                         onBefore={() => confirm(`Remove the trigger "${title}"?`)}
-                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                         aria-label={`Remove ${title}`}
                         title="Remove trigger"
                     >

@@ -56,7 +56,7 @@ export default function Index({ workspace, dashboards, shared, canManage }: Prop
                                         {shared.includes(dashboard.id) && ' · shared with a link'}
                                     </span>
                                 </div>
-                                <ChevronRight className="size-4 text-zinc-400 transition group-hover:translate-x-0.5" />
+                                <ChevronRight className="size-4 text-zinc-500 transition group-hover:translate-x-0.5" />
                             </Link>
                         </li>
                     ))}

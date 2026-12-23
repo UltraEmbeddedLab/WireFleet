@@ -43,13 +43,13 @@ export function Details({ trigger, device, variable, secret }: DetailsProps) {
                 {!trigger.email && !trigger.webhook_host && 'Listed under Alarms, without telling anyone'}
                 {trigger.email && (
                     <span className="inline-flex items-center gap-1.5">
-                        <Mail className="size-4 text-zinc-400" />
+                        <Mail className="size-4 text-zinc-500" />
                         {trigger.email}
                     </span>
                 )}
                 {trigger.webhook_host && (
                     <span className="inline-flex items-center gap-1.5">
-                        <Webhook className="size-4 text-zinc-400" />
+                        <Webhook className="size-4 text-zinc-500" />
                         {trigger.webhook_host}
                     </span>
                 )}
@@ -72,7 +72,7 @@ function SigningSecret({ secret }: { secret: string }) {
             <button
                 type="button"
                 onClick={() => setShown(!shown)}
-                className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700"
                 aria-label={shown ? 'Hide the signing secret' : 'Show the signing secret'}
             >
                 <Eye className="size-4" />
@@ -80,7 +80,7 @@ function SigningSecret({ secret }: { secret: string }) {
             <button
                 type="button"
                 onClick={() => copy(secret)}
-                className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700"
                 aria-label="Copy the signing secret"
             >
                 {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
@@ -146,7 +146,7 @@ export function TriggerForm({ action, variables, devices, trigger, note, onClose
                         <button
                             type="button"
                             onClick={onClose}
-                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100"
                             aria-label="Close"
                         >
                             <X className="size-4" />

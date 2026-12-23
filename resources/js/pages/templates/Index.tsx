@@ -101,7 +101,7 @@ function TemplateCard({ template, devices, secrets, canManage }: TemplateCardPro
                                 `Delete the template ${template.name}? Its devices keep their variables and triggers.`,
                             )
                         }
-                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                         aria-label={`Delete ${template.name}`}
                         title="Delete template"
                     >
@@ -142,7 +142,7 @@ function TemplateCard({ template, devices, secrets, canManage }: TemplateCardPro
                                                     : `Remove ${variable.key} from the template?`,
                                             )
                                         }
-                                        className="rounded-md p-1.5 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                                         aria-label={`Remove ${variable.key}`}
                                         title="Remove from the template"
                                     >
@@ -323,7 +323,7 @@ function NewTemplateForm({
                         <button
                             type="button"
                             onClick={onClose}
-                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100"
                             aria-label="Close"
                         >
                             <X className="size-4" />

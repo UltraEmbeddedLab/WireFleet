@@ -128,7 +128,7 @@ export default function Index({ workspace, devices, counts, tags, filters, canMa
                                             </div>
                                             <DeviceStatus lastSeenAt={device.last_seen_at} />
                                         </div>
-                                        <ChevronRight className="size-4 text-zinc-400 transition group-hover:translate-x-0.5" />
+                                        <ChevronRight className="size-4 text-zinc-500 transition group-hover:translate-x-0.5" />
                                     </Link>
                                 </li>
                             ))}
@@ -187,13 +187,13 @@ function SearchField({ value, onChange }: { value: string; onChange: (value: str
     return (
         <label className="relative min-w-56 flex-1 sm:max-w-sm">
             <span className="sr-only">Search devices</span>
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
             <input
                 type="search"
                 value={value}
                 onChange={(event) => onChange(event.target.value)}
                 placeholder="Name or device ID"
-                className="h-10 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-9 text-sm text-zinc-900 shadow-xs transition outline-none placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
+                className="h-10 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-9 text-sm text-zinc-900 shadow-xs transition outline-none placeholder:text-zinc-500 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
             />
         </label>
     );

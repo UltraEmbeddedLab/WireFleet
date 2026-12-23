@@ -21,7 +21,7 @@ export default function AlarmList({ alarms, canManage, ofOneDevice = false }: Pr
                 <li key={alarm.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-5">
                     <div className="flex min-w-0 flex-1 basis-80 gap-3">
                         {alarm.cleared_at ? (
-                            <CircleCheck className="mt-0.5 size-5 shrink-0 text-zinc-400" />
+                            <CircleCheck className="mt-0.5 size-5 shrink-0 text-zinc-500" />
                         ) : (
                             <CircleAlert className="mt-0.5 size-5 shrink-0 text-red-600" />
                         )}

@@ -38,7 +38,7 @@ export default function Create() {
                                 <WorkspaceAvatar name={name || 'W'} size="lg" />
                                 <div className="flex min-w-0 flex-col gap-1">
                                     <span
-                                        className={`truncate text-lg font-semibold tracking-tight ${name.trim() ? 'text-zinc-900' : 'text-zinc-400'}`}
+                                        className={`truncate text-lg font-semibold tracking-tight ${name.trim() ? 'text-zinc-900' : 'text-zinc-500'}`}
                                     >
                                         {name.trim() || 'Your new workspace'}
                                     </span>

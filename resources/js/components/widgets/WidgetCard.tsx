@@ -159,13 +159,13 @@ function StatusBody({ widget }: { widget: SharedWidget }) {
     const value = widget.variable.last_value;
 
     if (typeof value !== 'boolean') {
-        return <p className="text-3xl font-semibold tracking-tight text-zinc-400">—</p>;
+        return <p className="text-3xl font-semibold tracking-tight text-zinc-500">—</p>;
     }
 
     return (
         <p className="flex items-center gap-3">
             <span
-                className={`flex size-11 items-center justify-center rounded-full ${value ? 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100' : 'bg-zinc-100 text-zinc-400'}`}
+                className={`flex size-11 items-center justify-center rounded-full ${value ? 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100' : 'bg-zinc-100 text-zinc-500'}`}
             >
                 <Power className="size-5" />
             </span>

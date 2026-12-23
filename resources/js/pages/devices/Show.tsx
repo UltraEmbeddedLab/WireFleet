@@ -300,7 +300,7 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                 <td className="px-5 py-3 text-right whitespace-nowrap">
                                     <Link
                                         href={`/variables/${variable.id}/history`}
-                                        className="inline-flex rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                        className="inline-flex rounded-md p-2 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-700"
                                         aria-label={`History of ${variable.key}`}
                                         title="History"
                                     >
@@ -308,7 +308,7 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                     </Link>
                                     <a
                                         href={`/variables/${variable.id}/readings`}
-                                        className="inline-flex rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                        className="inline-flex rounded-md p-2 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-700"
                                         aria-label={`Download the readings of ${variable.key}`}
                                         title="Download readings (CSV)"
                                     >
@@ -319,7 +319,7 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                             <button
                                                 type="button"
                                                 onClick={() => setEditing(variable.id)}
-                                                className="rounded-md p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                                                className="rounded-md p-2 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-700"
                                                 aria-label={`Edit ${variable.key}`}
                                                 title="Edit variable"
                                             >
@@ -330,7 +330,7 @@ function VariableTable({ variables, canManage }: { variables: Variable[]; canMan
                                                 method="delete"
                                                 as="button"
                                                 onBefore={() => confirm(`Delete the variable ${variable.key}?`)}
-                                                className="rounded-md p-2 text-zinc-400 transition hover:bg-red-50 hover:text-red-600"
+                                                className="rounded-md p-2 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
                                                 aria-label={`Delete ${variable.key}`}
                                                 title="Delete variable"
                                             >
@@ -368,7 +368,7 @@ function EditVariableForm({ variable, onClose }: { variable: Variable; onClose: 
                         <button
                             type="button"
                             onClick={onClose}
-                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100"
                             aria-label="Cancel"
                         >
                             <X className="size-4" />
@@ -453,7 +453,7 @@ function Detail({ label, value, mono = false }: { label: string; value: string; 
 
 function LastValue({ variable }: { variable: Variable }) {
     if (variable.last_value === null || variable.last_value_at === null) {
-        return <span className="text-zinc-400">—</span>;
+        return <span className="text-zinc-500">—</span>;
     }
 
     const value =
@@ -471,7 +471,7 @@ function LastValue({ variable }: { variable: Variable }) {
                 {value}
                 {variable.unit && <span className="ml-1 text-zinc-500">{variable.unit}</span>}
             </span>
-            <span className="text-xs text-zinc-400">{new Date(variable.last_value_at).toLocaleString()}</span>
+            <span className="text-xs text-zinc-500">{new Date(variable.last_value_at).toLocaleString()}</span>
         </div>
     );
 }

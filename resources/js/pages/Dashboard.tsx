@@ -106,7 +106,7 @@ function WorkspaceCard({ workspace, alarms }: { workspace: Workspace; alarms: nu
                         )}
                     </span>
                 </div>
-                <ChevronRight className="size-4 text-zinc-400 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
+                <ChevronRight className="size-4 text-zinc-500 transition group-hover:translate-x-0.5 group-hover:text-emerald-600" />
             </div>
         </Link>
     );

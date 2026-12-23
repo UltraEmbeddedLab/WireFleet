@@ -49,6 +49,8 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 
 ### Changed
 
+- The start page introduces WireFleet instead of showing the framework's demo. Pages have titles, error
+  pages say what to do next, and the navigation on phones works with a keyboard and screen readers.
 - Alerts are stored before they're sent and tried again for over eight hours, so neither a restart
   nor a mail server or webhook that is down loses them. Webhooks get an `X-WireFleet-Delivery`
   header with an ID that stays the same when an alert is sent again, and the alarm in their body.

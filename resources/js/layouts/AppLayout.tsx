@@ -1,4 +1,4 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import {
     BellRing,
     CalendarClock,
@@ -19,7 +19,7 @@ import {
     Users,
     X,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
 import Toast from '@/components/Toast';
@@ -44,11 +44,35 @@ interface Props {
 
 export default function AppLayout({ title, description, breadcrumbs = [], actions, workspaceId, children }: Props) {
     const [open, setOpen] = useState(false);
+    const { url } = usePage();
+    const [shownUrl, setShownUrl] = useState(url);
+    const [opener, closer] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
+
+    // Following a link closes the navigation on phones...
+    if (url !== shownUrl) {
+        setShownUrl(url);
+        setOpen(false);
+    }
+
+    useEffect(() => {
+        if (!open) return;
+        const openedBy = opener.current;
+        const closeOnEscape = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
+        closer.current?.focus();
+        document.addEventListener('keydown', closeOnEscape);
+
+        return () => {
+            document.removeEventListener('keydown', closeOnEscape);
+            openedBy?.focus();
+        };
+    }, [open, opener, closer]);
 
     return (
         <div className="min-h-screen bg-zinc-50 text-zinc-900">
+            <Head title={title} />
             <aside
-                className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-zinc-200 bg-white transition-transform lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}
+                id="navigation"
+                className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-zinc-200 bg-white transition-[translate,visibility] lg:visible lg:translate-x-0 ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
             >
                 <div className="flex h-16 items-center justify-between px-5">
                     <Link href="/dashboard" className="flex items-center gap-2.5">
@@ -56,6 +80,7 @@ export default function AppLayout({ title, description, breadcrumbs = [], action
                         <span className="font-semibold tracking-tight">WireFleet</span>
                     </Link>
                     <button
+                        ref={closer}
                         type="button"
                         onClick={() => setOpen(false)}
                         className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 lg:hidden"
@@ -78,8 +103,11 @@ export default function AppLayout({ title, description, breadcrumbs = [], action
             <div className="lg:pl-64">
                 <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-zinc-200/80 bg-white/80 px-6 backdrop-blur lg:hidden">
                     <button
+                        ref={opener}
                         type="button"
                         onClick={() => setOpen(true)}
+                        aria-expanded={open}
+                        aria-controls="navigation"
                         className="rounded-md p-1.5 text-zinc-600 hover:bg-zinc-100"
                         aria-label="Open navigation"
                     >
@@ -119,10 +147,10 @@ function Navigation({ workspaceId }: { workspaceId?: number }) {
 
             <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between pr-1 pb-1 pl-3">
-                    <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">Workspaces</p>
+                    <p className="text-xs font-medium tracking-wide text-zinc-500 uppercase">Workspaces</p>
                     <Link
                         href="/workspaces/create"
-                        className="rounded-md p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900"
+                        className="rounded-md p-1 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900"
                         aria-label="New workspace"
                         title="New workspace"
                     >
@@ -283,7 +311,7 @@ function NavItem({ href, icon: Icon, active, count = 0, children }: NavItemProps
             href={href}
             className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${active ? 'bg-emerald-50 text-emerald-700' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}`}
         >
-            <Icon className={`size-4 shrink-0 ${active ? 'text-emerald-600' : 'text-zinc-400'}`} />
+            <Icon className={`size-4 shrink-0 ${active ? 'text-emerald-600' : 'text-zinc-500'}`} />
             {children}
             {count > 0 && <AlarmCount count={count} />}
         </Link>
@@ -321,7 +349,7 @@ function Breadcrumbs({ items }: { items: Breadcrumb[] }) {
         <ol className="flex flex-wrap items-center gap-1 text-sm text-zinc-500">
             {items.map((item, index) => (
                 <li key={item.label} className="flex items-center gap-1">
-                    {index > 0 && <ChevronRight className="size-3.5 text-zinc-400" />}
+                    {index > 0 && <ChevronRight className="size-3.5 text-zinc-500" />}
                     {item.href ? (
                         <Link href={item.href} className="hover:text-zinc-900">
                             {item.label}

@@ -190,7 +190,7 @@ function NewWidgetForm({ dashboard, variables, onClose }: FormProps) {
                 <button
                     type="button"
                     onClick={onClose}
-                    className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                    className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100"
                     aria-label="Close"
                 >
                     <X className="size-4" />
@@ -217,7 +217,7 @@ function NewWidgetForm({ dashboard, variables, onClose }: FormProps) {
                         <button
                             type="button"
                             onClick={onClose}
-                            className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100"
+                            className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100"
                             aria-label="Close"
                         >
                             <X className="size-4" />
