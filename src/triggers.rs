@@ -40,6 +40,11 @@ pub async fn check_values(device: &Device, reported: &[Reported]) -> laravel::Re
         .get()
         .await?;
 
+    if triggers.is_empty() {
+        return Ok(false);
+    }
+
+    let watching_since = laravel::resolve::<WatchingSince>().await?;
     let mut alarms_changed = false;
     for mut trigger in triggers {
         let trigger_id = trigger.id;
@@ -50,7 +55,7 @@ pub async fn check_values(device: &Device, reported: &[Reported]) -> laravel::Re
             continue;
         };
         // One trigger's problem must keep neither the values nor the other triggers from working...
-        let checked = db::transaction(async |_| follow(&mut trigger, device, reported).await).await;
+        let checked = db::transaction(async |_| follow(&mut trigger, device, reported, &watching_since).await).await;
         match checked {
             Ok(changed) => alarms_changed |= changed,
             Err(error) => error!(trigger = trigger_id, %error, "failed to check a trigger"),
@@ -70,8 +75,13 @@ struct Turn<'a> {
 }
 
 /// Stores what the new values of a variable mean for one of its triggers.
-async fn follow(trigger: &mut Trigger, device: &Device, reported: &Reported) -> laravel::Result<bool> {
-    let (turns, holding_since) = turns(trigger, reported);
+async fn follow(
+    trigger: &mut Trigger,
+    device: &Device,
+    reported: &Reported,
+    watching_since: &WatchingSince,
+) -> laravel::Result<bool> {
+    let (turns, holding_since) = turns(trigger, reported, watching_since);
     for (index, turn) in turns.iter().enumerate() {
         let alert = value_alert(
             trigger,
@@ -84,8 +94,13 @@ async fn follow(trigger: &mut Trigger, device: &Device, reported: &Reported) -> 
         let is_over = index + 1 < turns.len();
         alarms::store(trigger, device, turn.change, turn.at, &alert, is_over).await?;
     }
-    if trigger.holding_since != holding_since {
-        update!(trigger { holding_since }).await?;
+    // After a batch, `tick` waits anew: the device may still be catching up...
+    if trigger.holding_since != holding_since || (holding_since.is_some() && reported.is_batch) {
+        update!(trigger {
+            holding_since,
+            updated_at: laravel::now().timestamp(),
+        })
+        .await?;
     }
 
     Ok(!turns.is_empty())
@@ -94,17 +109,25 @@ async fn follow(trigger: &mut Trigger, device: &Device, reported: &Reported) -> 
 /// Goes through the new values of a variable in the order the device measured them, so the ones it
 /// sends late raise and clear the alarms they would have on time. Returns too since when the
 /// condition holds, if the trigger still waits.
-fn turns<'a>(trigger: &Trigger, reported: &'a Reported) -> (Vec<Turn<'a>>, Option<Timestamp>) {
+fn turns<'a>(
+    trigger: &Trigger,
+    reported: &'a Reported,
+    watching_since: &WatchingSince,
+) -> (Vec<Turn<'a>>, Option<Timestamp>) {
     let mut trigger = trigger.clone();
+    // Values that a device doesn't keep are lost while WireFleet is down, and one of them may have
+    // ended the condition...
+    if !reported.is_batch && trigger.updated_at < watching_since.0 {
+        trigger.holding_since = trigger.holding_since.map(|since| since.max(watching_since.0));
+    }
     let mut turns = Vec::new();
     let variable = &reported.variable;
     let mut last = variable.last_value_at.zip(variable.last_value.as_ref());
 
     for (at, value) in reported.news() {
-        // The last value counts until the next one. `tick` finds out for how long, except between the
-        // values of a batch...
-        if reported.is_batch
-            && let Some((measured_at, value)) = last
+        // The last value counts until this one, which may come before `tick` saw that it was long
+        // enough...
+        if let Some((measured_at, value)) = last
             && let Some(held_long_enough_at) = trigger.fires_at()
             && held_long_enough_at <= *at
         {

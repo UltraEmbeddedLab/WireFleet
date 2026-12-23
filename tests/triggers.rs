@@ -1005,3 +1005,83 @@ async fn past_alarms_do_not_use_up_the_alerts_about_the_current_one(app: Applica
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_condition_that_held_long_enough_raises_an_alarm_however_it_ends(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    app.travel_to("2026-12-23T07:50:00Z".parse::<Timestamp>()?);
+    app.freeze_time();
+    watch_for_a_while(&app).await;
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        hold_minutes: Some(5),
+        offline_minutes: None,
+    })
+    .await?;
+    let hot = |minutes_ago: i64| {
+        let at = laravel::now().timestamp() - minutes_ago.minutes();
+        json!([{ "at": at.to_string(), "values": { "temperature": 34 } }])
+    };
+    let latest = async || Alarm::query().order_by(Alarm::id.desc()).first().await;
+
+    // First comes what the device measured earlier, then what it measures now...
+    let began_at = laravel::now().timestamp() - 9.minutes();
+    report(&app, hot(9)).await;
+    report(&app, json!({ "temperature": 25 })).await;
+    let alarm = latest().await?.or_abort(404)?;
+    assert_eq!(
+        (alarm.started_at, alarm.cleared_at),
+        (began_at + 5.minutes(), Some(laravel::now().timestamp()))
+    );
+
+    // Every batch may be followed by another one...
+    app.travel(60.minutes());
+    report(&app, hot(50)).await;
+    app.travel(4.minutes());
+    report(&app, hot(52)).await;
+    app.travel(1.minutes());
+    app.tick("triggers").await?;
+    assert_eq!(Alarm::query().count().await?, 1);
+    app.travel(4.minutes());
+    app.tick("triggers").await?;
+    assert_eq!(Alarm::query().count().await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_condition_does_not_hold_on_while_wirefleet_is_down(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        hold_minutes: Some(5),
+        holding_since: Some(laravel::now().timestamp()),
+        offline_minutes: None,
+    })
+    .await?;
+    let mut temperature = temperature;
+    update!(temperature {
+        last_value: Some(json!(34)),
+        last_value_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+
+    // The device reports for the first time since WireFleet runs again...
+    app.travel(60.minutes());
+    report(&app, json!({ "temperature": 34 })).await;
+    report(&app, json!({ "temperature": 25 })).await;
+
+    assert_eq!(Alarm::query().count().await?, 0);
+
+    Ok(())
+}

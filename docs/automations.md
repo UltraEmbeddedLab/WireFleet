@@ -17,7 +17,8 @@ stopped holding in between, so a device reporting every few seconds doesn't floo
   subject of a critical alarm's email starts with "Critical".
 - Values a device [measured earlier](devices.md#sending-values-measured-earlier) raise and clear the
   alarms they would have on time, and the alerts name the time of the value. Values older than the
-  latest one WireFleet already has raise nothing.
+  latest one WireFleet already has raise nothing. A trigger with **Fires after** waits that long
+  after each batch too, in case the device is about to send how it went on.
 - A device counts as offline after 2 minutes at the earliest. After WireFleet itself was down,
   devices get their full time to report again before anyone is told they're offline.
 - A trigger may also alert when its condition stops holding: a value back to normal, or a device
