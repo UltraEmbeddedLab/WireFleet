@@ -76,6 +76,13 @@ impl Trigger {
             && self.holding_since == other.holding_since
     }
 
+    /// When the trigger fires if its condition keeps holding, while it waits for that.
+    pub fn fires_at(&self) -> Option<Timestamp> {
+        let (since, minutes) = self.holding_since.zip(self.hold_minutes)?;
+
+        Some(since + i64::from(minutes).minutes())
+    }
+
     /// Whether the condition holds for a value. Once the trigger fired, it holds until the value
     /// is past the clear threshold.
     pub fn holds_for(&self, value: &Value) -> bool {

@@ -313,3 +313,23 @@ async fn a_batch_holds_up_to_500_values(app: Application) -> laravel::Result<()>
 
     Ok(())
 }
+
+#[laravel::test]
+async fn of_two_values_with_the_same_time_the_later_one_counts(app: Application) -> laravel::Result<()> {
+    let (_, temperature, _) = device_with_variables().await?;
+    let time = laravel::now().timestamp().as_second() - 60;
+    let entry = |value: i64| json!({ "at": time, "values": { "temperature": value } });
+
+    for (body, counts, accepted) in [(json!([entry(20), entry(21)]), 21, 2), (json!([entry(22)]), 22, 1)] {
+        send(&app, body)
+            .await
+            .assert_ok()
+            .assert_json(json!({ "accepted": accepted }));
+
+        let temperature = Variable::find_or_fail(temperature.id).await?;
+        assert_eq!(temperature.last_value, Some(json!(counts)));
+        assert_eq!(temperature.readings().sole().await?.value, json!(counts));
+    }
+
+    Ok(())
+}

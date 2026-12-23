@@ -157,7 +157,10 @@ function httpSnippet(language: Language<'http'>, endpoint: string, payload: Reco
                 '# Read commands for read & write variables (poll every few seconds)',
                 `curl ${endpoint} -H "Authorization: Bearer YOUR_DEVICE_TOKEN"`,
             ].join('\n');
-        case 'python':
+        case 'python': {
+            const literals = Object.entries(payload).map(
+                ([key, value]) => `"${key}": ${value === true ? 'True' : JSON.stringify(value)}`,
+            );
             return [
                 'import time',
                 '',
@@ -172,15 +175,17 @@ function httpSnippet(language: Language<'http'>, endpoint: string, payload: Reco
                 '    )',
                 '    response.raise_for_status()',
                 '',
-                `values = ${json.replaceAll('true', 'True').replaceAll('false', 'False')}`,
-                'send(values)',
+                `values = {${literals.join(', ')}}`,
                 '',
-                '# Send values measured while offline later, with their times and the oldest first',
+                '# After an outage, first send what was measured in the meantime, the oldest first',
                 'send([{"at": time.time() - 60, "values": values}])',
+                '',
+                'send(values)',
                 '',
                 '# Read commands for read & write variables (poll every few seconds)',
                 `commands = requests.get("${endpoint}", headers={"Authorization": "Bearer YOUR_DEVICE_TOKEN"}, timeout=10).json()`,
             ].join('\n');
+        }
         case 'arduino':
             return [
                 '#include <WiFi.h>',

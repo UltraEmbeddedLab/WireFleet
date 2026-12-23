@@ -16,8 +16,8 @@ stopped holding in between, so a device reporting every few seconds doesn't floo
 - The **severity** (info, warning or critical) shows on the alarm and is part of webhooks. The
   subject of a critical alarm's email starts with "Critical".
 - Values a device [measured earlier](devices.md#sending-values-measured-earlier) raise and clear the
-  alarms they would have on time, with the times they were measured, and their alerts name that time.
-  Values older than the last one a trigger already knew raise nothing.
+  alarms they would have on time, and the alerts name the time of the value. Values older than the
+  latest one WireFleet already has raise nothing.
 - A device counts as offline after 2 minutes at the earliest. After WireFleet itself was down,
   devices get their full time to report again before anyone is told they're offline.
 - A trigger may also alert when its condition stops holding: a value back to normal, or a device
@@ -27,7 +27,8 @@ stopped holding in between, so a device reporting every few seconds doesn't floo
 - Emails go to a member of the workspace, through the configured mailer (`MAIL_MAILER`); with
   `log`, alerts appear in the logs.
 - A trigger alerts about 20 alarms an hour at most, so a value that keeps crossing its threshold
-  can't flood an inbox or a webhook. The other alarms are still recorded.
+  can't flood an inbox or a webhook. The other alarms are still recorded. Alarms that were over
+  before WireFleet learned of them have a limit of their own, also 20 an hour.
 - Alerts go out from the web server in the background, without a queue worker. They're stored
   first, so a restart loses none. When the mail server or webhook doesn't take one, WireFleet tries
   again after 1, 5 and 30 minutes, then 2 and 6 hours, and gives up after that, or once the trigger

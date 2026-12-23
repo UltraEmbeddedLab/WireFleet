@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
-use laravel::db::{self, values};
-use laravel::model::update;
+use laravel::db;
+use laravel::model::{row, update};
 use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
 use serde_json::Value;
 
-use crate::models::{Device, Variable};
+use crate::models::{Device, Reading, Variable};
 use crate::report::{Moment, Report};
-use crate::{live, triggers};
+use crate::{alarms, live, triggers};
 
 /// What a device reported about one of its variables.
 pub struct Reported {
@@ -20,11 +20,11 @@ pub struct Reported {
 }
 
 impl Reported {
-    /// The values that are newer than the last one of the variable. The others only complete its
+    /// The values that aren't older than the last one of the variable. The others only complete its
     /// history: they say nothing about how things are now.
     pub fn news(&self) -> &[(Timestamp, Value)] {
         let known = match self.variable.last_value_at {
-            Some(last) if self.is_batch => self.values.partition_point(|(at, _)| *at <= last),
+            Some(last) if self.is_batch => self.values.partition_point(|(at, _)| *at < last),
             _ => 0,
         };
 
@@ -48,59 +48,68 @@ impl Reported {
 pub async fn record_values(mut device: Device, body: Value) -> laravel::Result<usize> {
     let now = laravel::now().timestamp();
     let report = Report::parse(body, now)?;
+    let count = report.moments.iter().map(|moment| moment.values.len()).sum();
 
-    let reported = db::transaction(async |_| {
+    let alarms_changed = db::transaction(async |_| {
+        // Reports of the same device wait here for each other, so each knows what the others brought...
+        update!(device {
+            last_seen_at: Some(now)
+        })
+        .await?;
         let reported = match_variables(&device, report).await?;
+        // Whoever removes a variable locks its triggers before it too...
+        let alarms_changed = triggers::check_values(&device, &reported).await?;
 
         for reported in &reported {
-            let mut variable = reported.variable.clone();
             if let Some((at, value)) = reported.news().last() {
+                let mut variable = reported.variable.clone();
                 update!(variable {
                     last_value: Some(value.clone()),
                     last_value_at: Some(*at),
                 })
                 .await?;
             }
-            // A command its device applied isn't sent again once the device changes the value by itself...
             if reported.confirms_command() {
-                update!(variable {
-                    desired_value: None,
-                    desired_value_at: None,
-                })
-                .await?;
+                confirm_command(&reported.variable).await?;
             }
         }
-
-        let rows: Vec<_> = reported
-            .iter()
-            .flat_map(|reported| reported.values.iter().map(|value| (reported.variable.id, value)))
-            .map(|(variable_id, (at, value))| {
-                values! {
-                    variable_id: variable_id,
+        let readings = reported.iter().flat_map(|reported| {
+            reported.values.iter().map(|(at, value)| {
+                row!(Reading {
+                    variable_id: reported.variable.id,
                     value: value.clone(),
                     recorded_at: *at,
-                }
+                })
             })
-            .collect();
-        db::table("readings").insert_or_ignore(rows).await?;
+        });
+        Reading::upsert(readings, (Reading::variable_id, Reading::recorded_at), [Reading::value]).await?;
 
-        update!(device {
-            last_seen_at: Some(now)
-        })
-        .await?;
-
-        Ok(reported)
+        Ok(alarms_changed)
     })
     .await?;
 
-    triggers::check_values(&device, &reported).await;
+    if alarms_changed {
+        alarms::deliver_soon();
+    }
     live::device_changed(&device).await;
 
-    Ok(reported.iter().map(|reported| reported.values.len()).sum())
+    Ok(count)
 }
 
-/// Finds the variables a device reported, and locks them: each of several reports at the same time
-/// has to know which values the others brought.
+/// Forgets a command its device applied, so it isn't sent again once the device changes the value
+/// by itself. A newer command sent in the meantime stays.
+async fn confirm_command(variable: &Variable) -> laravel::Result<()> {
+    Variable::query()
+        .filter(Variable::id.eq(variable.id) & Variable::desired_value_at.eq(variable.desired_value_at))
+        .update()
+        .desired_value(None::<Value>)
+        .desired_value_at(None::<Timestamp>)
+        .await?;
+
+    Ok(())
+}
+
+/// Sorts the values a device sent by the variables they belong to.
 async fn match_variables(device: &Device, report: Report) -> laravel::Result<Vec<Reported>> {
     let Report { moments, is_batch } = report;
     let keys: BTreeSet<String> = moments
@@ -110,8 +119,6 @@ async fn match_variables(device: &Device, report: Report) -> laravel::Result<Vec
     let mut reported: Vec<Reported> = device
         .variables()
         .filter(Variable::key.is_in(keys))
-        .order_by(Variable::id.asc())
-        .lock_for_update()
         .get()
         .await?
         .into_iter()
@@ -148,6 +155,14 @@ async fn match_variables(device: &Device, report: Report) -> laravel::Result<Vec
     }
     for reported in &mut reported {
         reported.values.sort_by_key(|(at, _)| *at);
+        // Of two values with the same time, the one that was sent later counts...
+        reported.values.dedup_by(|later, earlier| {
+            let same_time = later.0 == earlier.0;
+            if same_time {
+                std::mem::swap(later, earlier);
+            }
+            same_time
+        });
     }
 
     Ok(reported)

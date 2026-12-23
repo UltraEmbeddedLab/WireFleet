@@ -907,6 +907,7 @@ async fn a_batch_tells_how_long_a_condition_held(app: Application) -> laravel::R
     let Setup {
         device, temperature, ..
     } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
     app.travel_to("2026-12-23T07:50:00Z".parse::<Timestamp>()?);
     app.freeze_time();
     watch_for_a_while(&app).await;
@@ -917,13 +918,15 @@ async fn a_batch_tells_how_long_a_condition_held(app: Application) -> laravel::R
         threshold: Some(json!(30.0)),
         hold_minutes: Some(5),
         offline_minutes: None,
+        email: Some("alerts@example.com"),
     })
     .await?;
     let start = "2026-12-23T07:00:00Z".parse::<Timestamp>()?;
+    let minute = |minute: i64| start + minute.minutes();
     let batch = |values: &[(i64, i64)]| -> serde_json::Value {
         values
             .iter()
-            .map(|(minute, value)| json!({ "at": (start + minute.minutes()).to_string(), "values": { "temperature": value } }))
+            .map(|(at, value)| json!({ "at": minute(*at).to_string(), "values": { "temperature": value } }))
             .collect()
     };
     let lasted = async || -> laravel::Result<Vec<_>> {
@@ -933,27 +936,72 @@ async fn a_batch_tells_how_long_a_condition_held(app: Application) -> laravel::R
             .map(|alarm| (alarm.started_at, alarm.cleared_at))
             .collect())
     };
-    let minute = |minute: i64| start + minute.minutes();
 
+    // A value counts until the next one, also when that ends the condition, or comes in another batch...
     report(
         &app,
-        batch(&[(0, 31), (3, 32), (4, 25), (10, 31), (13, 31), (16, 33), (20, 25)]),
+        batch(&[(0, 31), (3, 32), (4, 25), (10, 31), (13, 33), (20, 25), (30, 31)]),
     )
     .await;
-    assert_eq!(lasted().await?, [(minute(16), Some(minute(20)))]);
+    report(&app, batch(&[(36, 32), (40, 25)])).await;
+    let past = [(minute(15), Some(minute(20))), (minute(35), Some(minute(40)))];
+    assert_eq!(lasted().await?, past);
 
-    // The last value of a batch counts until the device reports another, like any value...
-    report(&app, batch(&[(58, 34)])).await;
+    // The device may be about to send what happened after this...
+    report(&app, batch(&[(50, 34)])).await;
     app.tick("triggers").await?;
-    assert_eq!(lasted().await?.len(), 1);
-    app.travel(3.minutes());
+    assert_eq!(lasted().await?, past);
+    report(&app, batch(&[(51, 25), (52, 34)])).await;
+    app.travel(4.minutes());
     app.tick("triggers").await?;
-    assert_eq!(lasted().await?.len(), 2);
+    assert_eq!(lasted().await?, past);
 
-    // ...and one from before WireFleet noticed doesn't end the alarm before it started.
-    report(&app, batch(&[(61, 25)])).await;
-    let (started_at, cleared_at) = lasted().await?[1];
-    assert_eq!(cleared_at, Some(started_at));
+    // ...but it holds when nothing more comes.
+    app.travel(1.minutes());
+    app.tick("triggers").await?;
+    alerts_sent().await;
+    let (started_at, cleared_at) = lasted().await?[2];
+    assert_eq!((started_at, cleared_at), (laravel::now().timestamp(), None));
+    let details = format!("{} reported 34 °C at 2026-12-23 07:52 UTC.", temperature.name);
+    mail.assert_sent_where::<TriggerFired>(|sent| sent.mailable().details == details);
+
+    // An alarm never clears before it started...
+    report(&app, batch(&[(53, 25)])).await;
+    assert_eq!(lasted().await?[2], (started_at, Some(started_at)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn past_alarms_do_not_use_up_the_alerts_about_the_current_one(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    app.freeze_time();
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+    })
+    .await?;
+    let start = laravel::now().timestamp().as_second() - 3600;
+    let up_and_down: serde_json::Value = (0..61)
+        .map(|minute| {
+            let value = if minute % 2 == 0 { 31 + minute } else { 20 };
+            json!({ "at": start + 60 * minute, "values": { "temperature": value } })
+        })
+        .collect();
+
+    report(&app, up_and_down).await;
+
+    assert_eq!(Alarm::query().count().await?, 31);
+    mail.assert_sent_times::<TriggerFired>(21);
+    let current = format!("{} reported 91 °C.", temperature.name);
+    mail.assert_sent_where::<TriggerFired>(|sent| sent.mailable().details == current);
 
     Ok(())
 }

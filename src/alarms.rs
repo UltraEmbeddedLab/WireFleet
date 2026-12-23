@@ -79,13 +79,12 @@ pub struct Alert<'a> {
     pub reported: Option<(&'a Variable, &'a Value)>,
 }
 
-/// Records whether a trigger's condition held at a time, which is in the past when a device reports
-/// late. When that changed, it raises or clears the alarm and sends the trigger's alerts.
+/// Records whether a trigger's condition holds now. When that changed, it raises or clears the
+/// alarm and sends the trigger's alerts.
 pub async fn record<'a>(
-    trigger: &mut Trigger,
+    trigger: &Trigger,
     device: &Device,
     holds: bool,
-    at: Timestamp,
     alert: impl FnOnce(Change) -> Alert<'a>,
 ) -> laravel::Result<()> {
     if holds == trigger.firing {
@@ -98,50 +97,74 @@ pub async fn record<'a>(
         // Only one of several checks that race on the same trigger sees the change, and none does
         // once the trigger was edited or paused...
         let Some(mut current) = trigger.lock_unchanged().await? else {
-            return Ok(None);
+            return Ok(false);
         };
-        update!(current {
-            firing: holds,
-            holding_since: None,
-            fired_at: if holds { Some(at) } else { trigger.fired_at },
-        })
-        .await?;
+        store(&mut current, device, change, laravel::now().timestamp(), &alert, false).await?;
 
-        let alarm = match change {
-            Change::Started => Some(
-                create!(Alarm {
-                    workspace_id: device.workspace_id,
-                    device_id: device.id,
-                    trigger_id: Some(trigger.id),
-                    severity: trigger.severity,
-                    title: &alert.title,
-                    value: alert.reported.map(|(_, value)| value.clone()),
-                    started_at: at,
-                })
-                .await?,
-            ),
-            Change::Stopped => clear(trigger, at).await?,
-        };
-        if let Some(alarm) = alarm
-            && (change == Change::Started || current.alert_on_clear)
-        {
-            store_deliveries(&alarm, &current, device, change, &alert).await?;
-        }
-
-        Ok(Some(current))
+        Ok(true)
     })
     .await?;
 
-    if let Some(changed) = changed {
-        *trigger = changed;
+    if changed {
         live::device_changed(device).await;
-        // The device's report doesn't wait for mail servers and webhooks...
-        if let Err(error) = task::background(deliver()) {
-            warn!(%error, "alerts go out once the server started again");
-        }
+        deliver_soon();
     }
 
     Ok(())
+}
+
+/// Stores that the condition of a trigger started or stopped holding at a time: raises or clears its
+/// alarm, together with the alerts about it. `is_over` tells that an alarm cleared before WireFleet
+/// learned of it. Run it in the transaction that locked the trigger, and `deliver_soon` after that.
+pub async fn store(
+    trigger: &mut Trigger,
+    device: &Device,
+    change: Change,
+    at: Timestamp,
+    alert: &Alert<'_>,
+    is_over: bool,
+) -> laravel::Result<()> {
+    let fired_at = match change {
+        Change::Started => Some(at),
+        Change::Stopped => trigger.fired_at,
+    };
+    update!(trigger {
+        firing: change == Change::Started,
+        holding_since: None,
+        fired_at,
+    })
+    .await?;
+
+    let alarm = match change {
+        Change::Started => Some(
+            create!(Alarm {
+                workspace_id: device.workspace_id,
+                device_id: device.id,
+                trigger_id: Some(trigger.id),
+                severity: trigger.severity,
+                title: &alert.title,
+                value: alert.reported.map(|(_, value)| value.clone()),
+                started_at: at,
+            })
+            .await?,
+        ),
+        Change::Stopped => clear(trigger, at).await?,
+    };
+    if let Some(alarm) = alarm
+        && (change == Change::Started || trigger.alert_on_clear)
+    {
+        store_deliveries(&alarm, trigger, device, change, alert, is_over).await?;
+    }
+
+    Ok(())
+}
+
+/// Sends the stored alerts in the background, so a device's report doesn't wait for mail servers and
+/// webhooks.
+pub fn deliver_soon() {
+    if let Err(error) = task::background(deliver()) {
+        warn!(%error, "alerts go out once the server started again");
+    }
 }
 
 /// Ends the alarms of triggers that are edited, paused or removed, since nobody checks the condition
@@ -189,8 +212,8 @@ async fn clear(trigger: &Trigger, at: Timestamp) -> laravel::Result<Option<Alarm
     let Some(mut alarm) = active else {
         return Ok(None);
     };
-    // A trigger that waits, or finds a device offline, raises an alarm after the last value it knew,
-    // and a late one may be from in between...
+    // A trigger that waits raises its alarm after the last value it knew, and one that arrives late
+    // may be from in between...
     let cleared_at = at.max(alarm.started_at);
     update!(alarm {
         cleared_at: Some(cleared_at)
@@ -206,9 +229,10 @@ async fn store_deliveries(
     device: &Device,
     change: Change,
     alert: &Alert<'_>,
+    is_over: bool,
 ) -> laravel::Result<()> {
     let channels = match change {
-        Change::Started => channels_to_alert(trigger).await?,
+        Change::Started => channels_to_alert(trigger, is_over).await?,
         // Whoever was told about the alarm learns that it cleared, and nobody else...
         Change::Stopped => {
             let told = AlarmDelivery::query()
@@ -250,7 +274,7 @@ async fn store_deliveries(
 }
 
 /// Where a trigger alerts about a new alarm: nowhere, once it did so too often within the hour.
-async fn channels_to_alert(trigger: &Trigger) -> laravel::Result<Vec<Channel>> {
+async fn channels_to_alert(trigger: &Trigger, is_over: bool) -> laravel::Result<Vec<Channel>> {
     let channels: Vec<Channel> = [
         (Channel::Email, trigger.email.is_some()),
         (Channel::Webhook, trigger.webhook_url.is_some()),
@@ -262,7 +286,11 @@ async fn channels_to_alert(trigger: &Trigger) -> laravel::Result<Vec<Channel>> {
         return Ok(channels);
     }
 
-    let key = format!("trigger-alerts:{}", trigger.id);
+    // What a device tells afterwards must not use up the alerts about what goes on now...
+    let key = match is_over {
+        true => format!("trigger-alerts-afterwards:{}", trigger.id),
+        false => format!("trigger-alerts:{}", trigger.id),
+    };
     let limit = Limit::per_hour(ALERTED_ALARMS_PER_HOUR);
     if rate_limit::attempt(&key, limit).await?.is_err() {
         warn!(

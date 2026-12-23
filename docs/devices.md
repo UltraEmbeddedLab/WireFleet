@@ -54,17 +54,19 @@ curl -X POST https://wirefleet.example.com/api/v1/values \
 - `at` is Unix time in **seconds**, with a fraction if you like, or a text such as
   `2026-12-23T07:00:00Z`. A device needs a clock that is set, such as over NTP: WireFleet refuses
   times before 2020 or more than 5 minutes ahead.
-- A batch carries up to 500 values. One wrong key, value or time refuses all of it, and the answer
-  names each, such as `1.values.humidity` for the second entry.
-- Send the oldest values first. The latest value of a variable never goes back in time, so values
-  that are older than it only complete the history. Newer ones are also checked against
-  [triggers](automations.md#triggers), in the order they were measured.
-- When the answer got lost, send the same batch again. A variable has one value at a time, so
-  nothing is stored twice; two measurements within the same second need fractions.
+- A batch carries up to 500 values, and over MQTT up to 256 KiB. A wrong time, key or value refuses
+  all of it, and the answer names the wrong ones, such as `1.values.humidity` for the second entry.
+- Send the oldest values first, and before the ones the device has now. The latest value of a variable
+  never goes back in time, so values that are older than it only complete the history. Newer ones are
+  also checked against [triggers](automations.md#triggers), in the order they were measured.
+- When the answer got lost, send the same batch again. A variable has one value at a time, so nothing
+  is stored twice. Of two values with the same time, the one sent later replaces the other: a device
+  that measures more often than once a second sends fractions.
 - A value confirms a command only when it was measured after the command was sent.
-- Over MQTT, publish with QoS 1 and forget the values once the PUBACK arrived. An MQTT 3.1.1 PUBACK
-  doesn't tell that a batch was refused, so try yours over HTTP first, and stay below 120 messages a
-  minute.
+- Over MQTT, publish with QoS 1 and keep the values until the PUBACK arrived. With MQTT 5.0, keep them
+  too when its reason code is `0x97` (too many messages), and send them again later. An MQTT 3.1.1
+  PUBACK doesn't tell that a batch was refused, so try yours over HTTP first, and stay below 120
+  messages a minute.
 
 ## Connecting over MQTT
 
