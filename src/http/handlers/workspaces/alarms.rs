@@ -1,5 +1,5 @@
 use laravel::auth::Authenticated;
-use laravel::inertia::{self, Page, props};
+use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ pub async fn index(
     Authenticated(user): Authenticated<User>,
     workspace: Workspace,
     Query(filters): Query<Filters>,
-) -> laravel::Result<Page> {
+) -> laravel::Result<Response> {
     user.authorize(WorkspacePolicy::view, &workspace).await?;
 
     let mut alarms = Alarm::query().filter(Alarm::workspace_id.eq(workspace.id));
@@ -67,13 +67,18 @@ pub async fn index(
         .await?
         .appends(&filters)
         .map(Row::from);
+    // Alarms clear while someone looks at the last page...
+    if alarms.current_page() > alarms.last_page() {
+        return Ok(Redirect::to(alarms.url(alarms.last_page())).into_response());
+    }
     let devices = workspace.devices().order_by(Device::name.asc()).get().await?;
     let can_manage = user.can(WorkspacePolicy::manage, &workspace).await?;
 
     Ok(inertia::render(
         "alarms/Index",
         props! { workspace, alarms, devices, filters, "canManage" => can_manage },
-    ))
+    )
+    .into_response())
 }
 
 /// The latest alarms of a device, for its page.

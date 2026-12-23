@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use tracing::info;
 
-use crate::models::{Device, Reading, Variable, Workspace};
+use crate::models::{DeliveryStatus, Device, Reading, Variable, Workspace};
 
 /// The limits a workspace may choose, in days.
 pub const RETENTION_DAYS: [i32; 5] = [7, 30, 90, 365, 730];
@@ -62,18 +62,26 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
+/// Deletes the oldest alarms, except those whose alerts are still on their way.
 async fn prune_alarms() -> laravel::Result<()> {
     let cutoff = laravel::now().timestamp() - (24 * ALARM_DAYS).hours();
+    let pending = DeliveryStatus::Pending;
     db::query!(
         "DELETE FROM alarms
-         WHERE cleared_at < {cutoff}
-            OR id IN (
-                SELECT id FROM (
-                    SELECT id, row_number() OVER (PARTITION BY device_id ORDER BY id DESC) AS position
-                    FROM alarms
-                    WHERE cleared_at IS NOT NULL
-                ) AS cleared
-                WHERE position > {ALARMS_PER_DEVICE}
+         WHERE (
+                cleared_at < {cutoff}
+                OR id IN (
+                    SELECT id FROM (
+                        SELECT id, row_number() OVER (PARTITION BY device_id ORDER BY id DESC) AS position
+                        FROM alarms
+                        WHERE cleared_at IS NOT NULL
+                    ) AS cleared
+                    WHERE position > {ALARMS_PER_DEVICE}
+                )
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM alarm_deliveries AS delivery
+                WHERE delivery.alarm_id = alarms.id AND delivery.status = {pending}
             )"
     )
     .delete()

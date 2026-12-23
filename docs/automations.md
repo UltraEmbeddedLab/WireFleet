@@ -11,12 +11,12 @@ stopped holding in between, so a device reporting every few seconds doesn't floo
   back online. A paused trigger neither watches nor alerts; resumed, it checks its condition anew.
 - Emails go to a member of the workspace, through the configured mailer (`MAIL_MAILER`); with
   `log`, alerts appear in the logs.
-- A trigger sends at most 20 alerts an hour, so a value that keeps crossing its threshold can't
-  flood an inbox or a webhook. Its alarms are still recorded.
+- A trigger alerts about 20 alarms an hour at most, so a value that keeps crossing its threshold
+  can't flood an inbox or a webhook. The other alarms are still recorded.
 - Alerts go out from the web server in the background, without a queue worker. They're stored
   first, so a restart loses none. When the mail server or webhook doesn't take one, WireFleet tries
-  again after 1, 5 and 30 minutes, then 2 and 6 hours, and gives up after that. The alarm shows how
-  it went.
+  again after 1, 5 and 30 minutes, then 2 and 6 hours, and gives up after that, or once the trigger
+  is paused or removed. The alarm shows how it went.
 
 ### Webhooks
 
@@ -26,7 +26,8 @@ webhook's host, since its URL often holds a secret.
 
 Any `2xx` answer within 10 seconds counts as received; anything else is tried again. An alert whose
 answer got lost arrives twice, with the same `X-WireFleet-Delivery`, so receivers that must act
-only once remember it. An alarm's `trigger.cleared` is sent only after its `trigger.fired`.
+only once remember it. An alarm's `trigger.cleared` is sent only after its
+`trigger.fired` arrived or was given up.
 
 Webhooks may only reach public addresses and don't follow redirects, so a trigger can't make
 WireFleet call itself or other machines on its network. To send webhooks to a server on your own

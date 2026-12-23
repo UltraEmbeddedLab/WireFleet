@@ -613,15 +613,16 @@ async fn triggers_send_a_limited_number_of_alerts_an_hour(app: Application) -> l
     })
     .await?;
 
-    for _ in 0..15 {
+    for _ in 0..22 {
         report(&app, json!({ "temperature": 31 })).await;
         report(&app, json!({ "temperature": 29 })).await;
     }
-    mail.assert_sent_times::<TriggerFired>(20);
+    // 20 alarms with an alert when each started and cleared, and nothing about the other two...
+    mail.assert_sent_times::<TriggerFired>(40);
 
     app.travel(61.minutes());
     report(&app, json!({ "temperature": 31 })).await;
-    mail.assert_sent_times::<TriggerFired>(21);
+    mail.assert_sent_times::<TriggerFired>(41);
 
     Ok(())
 }

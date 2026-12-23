@@ -42,6 +42,16 @@ pub struct Trigger {
 }
 
 impl Trigger {
+    /// Whether nothing that decides about alarms changed since `earlier` was read.
+    pub fn checks_like(&self, earlier: &Self) -> bool {
+        let state = |trigger: &Self| (trigger.enabled, trigger.firing, trigger.device_id, trigger.variable_id);
+
+        state(self) == state(earlier)
+            && self.condition == earlier.condition
+            && self.threshold == earlier.threshold
+            && self.offline_minutes == earlier.offline_minutes
+    }
+
     /// A secret that signs a webhook's requests. Prefixed so leaked secrets are easy to spot.
     pub fn generate_webhook_secret() -> String {
         format!("wfw_{}", laravel::str::random(40))

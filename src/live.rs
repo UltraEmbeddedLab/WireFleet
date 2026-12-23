@@ -11,7 +11,7 @@ use crate::models::Device;
 /// Changes a page may miss before it refreshes everything instead.
 const BACKLOG: usize = 1024;
 
-/// A device whose values or desired values changed.
+/// A device whose values, desired values or alarms changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Change {
     pub workspace_id: u64,
@@ -33,11 +33,17 @@ impl Changes {
 
 /// Tells the open pages of the device's workspace that the device changed.
 pub async fn device_changed(device: &Device) {
+    announce(device.workspace_id, device.id).await;
+}
+
+/// Tells the open pages of a workspace that something about one of its devices changed, such as an
+/// alarm.
+pub async fn announce(workspace_id: u64, device_id: Uuid) {
     match laravel::resolve::<Changes>().await {
         // Sending fails only when no page listens...
         Ok(changes) => drop(changes.0.send(Change {
-            workspace_id: device.workspace_id,
-            device_id: device.id,
+            workspace_id,
+            device_id,
         })),
         Err(error) => warn!(%error, "could not announce a device change to open pages"),
     }

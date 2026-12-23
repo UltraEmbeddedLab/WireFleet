@@ -3,9 +3,9 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::ValidatesRequest;
 
-use crate::alarms;
 use crate::http::handlers::workspaces;
 use crate::models::Trigger;
+use crate::{alarms, live};
 
 #[laravel::input]
 pub struct Activation {
@@ -32,6 +32,7 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<Activation>) -> la
         Ok(())
     })
     .await?;
+    live::announce(workspace.id, trigger.device_id).await;
 
     Ok(redirect!(workspaces::triggers::index, workspace.id))
 }

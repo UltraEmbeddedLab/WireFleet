@@ -1,10 +1,11 @@
 use laravel::http::client::{self, HttpFake};
-use laravel::model::{create, joined};
+use laravel::model::{create, joined, update};
 use laravel::task;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
 
 use app::alarms;
+use app::live::Changes;
 use app::models::{
     Alarm, AlarmDelivery, Channel, Condition, DeliveryStatus, Device, Membership, Trigger, User, ValueType, Variable,
     Workspace, WorkspaceRole,
@@ -75,18 +76,18 @@ async fn active_alarms() -> laravel::Result<u64> {
     Alarm::query().filter(Alarm::cleared_at.is_null()).count().await
 }
 
-/// Waits until the alerts that are due were tried `attempts` times in total.
+/// Waits until alerts were tried `attempts` times in total, and how that went is stored.
 async fn attempted(http: &HttpFake, attempts: usize) -> laravel::Result<()> {
     for _ in 0..200 {
-        let busy = AlarmDelivery::query()
+        let running = AlarmDelivery::query()
             .filter(
                 AlarmDelivery::status.eq(DeliveryStatus::Pending)
-                    & (AlarmDelivery::last_error.is_null()
-                        | AlarmDelivery::next_attempt_at.le(laravel::now().timestamp())),
+                    & AlarmDelivery::attempts.gt(0)
+                    & AlarmDelivery::last_error.is_null(),
             )
             .exists()
             .await?;
-        if !busy && http.sent().len() >= attempts {
+        if !running && http.sent().len() >= attempts {
             break;
         }
         task::sleep(10.milliseconds()).await;
@@ -242,6 +243,134 @@ async fn an_alert_cut_off_by_a_restart_goes_out_later(app: Application) -> larav
 }
 
 #[laravel::test]
+async fn alerts_of_a_paused_trigger_are_not_sent_again(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let setup = setup(WorkspaceRole::Admin).await?;
+    let trigger = too_warm(&setup, Some(WEBHOOK)).await?;
+    let http = client::fake().with("*", 500);
+
+    report(&app, 31.5).await;
+    attempted(&http, 1).await?;
+    app.put(format!("/triggers/{}/activation", trigger.id))
+        .acting_as(&setup.user)
+        .form([("enabled", "0")])
+        .await
+        .assert_redirect();
+    app.travel(1.minutes());
+    app.tick("alerts").await?;
+
+    http.assert_sent_count(1);
+    let delivery = AlarmDelivery::query().sole().await?;
+    assert_eq!(delivery.status, DeliveryStatus::Failed);
+    assert_eq!(delivery.last_error.as_deref(), Some("The trigger was paused."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_backlog_of_one_workspace_does_not_hold_up_another(app: Application) -> laravel::Result<()> {
+    app.freeze_time();
+    let busy = setup(WorkspaceRole::Member).await?;
+    let busy_trigger = too_warm(&busy, Some(WEBHOOK)).await?;
+    let quiet_device = Device::factory().create().await?;
+    let quiet_trigger = create!(Trigger::factory() {
+        device: &quiet_device,
+        webhook_url: Some("https://quiet.example.com/"),
+    })
+    .await?;
+    let http = client::fake();
+    let alarms = std::iter::repeat_n((&busy.device, &busy_trigger), 30).chain([(&quiet_device, &quiet_trigger)]);
+    for (device, trigger) in alarms {
+        let alarm = create!(Alarm {
+            workspace_id: device.workspace_id,
+            device: device,
+            trigger_id: Some(trigger.id),
+            title: "Too warm",
+            started_at: laravel::now().timestamp(),
+        })
+        .await?;
+        create!(AlarmDelivery {
+            alarm: &alarm,
+            channel: Channel::Webhook,
+            message: json!({ "event": "trigger.fired" }),
+            status: DeliveryStatus::Pending,
+            attempts: 0,
+            next_attempt_at: laravel::now().timestamp(),
+        })
+        .await?;
+    }
+
+    alarms::deliver().await?;
+
+    let sent = http.sent();
+    let position = sent.iter().position(|request| request.url().contains("quiet"));
+    assert_eq!(sent.len(), 31);
+    assert!(position.is_some_and(|position| position < 8), "{position:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_check_from_before_an_edit_raises_no_alarm(_app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Member).await?;
+    let read_before = too_warm(&setup, None).await?;
+    let mut trigger = Trigger::find_or_fail(read_before.id).await?;
+    let alert = |_| alarms::Alert {
+        title: "Too warm".to_owned(),
+        details: String::new(),
+        reported: None,
+    };
+
+    update!(trigger {
+        threshold: Some(json!(40.0))
+    })
+    .await?;
+    alarms::record(&read_before, &setup.device, true, alert).await?;
+    assert_eq!(active_alarms().await?, 0);
+
+    alarms::record(&trigger, &setup.device, true, alert).await?;
+    assert_eq!(active_alarms().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn open_pages_learn_how_an_alert_went(app: Application) -> laravel::Result<()> {
+    let setup = setup(WorkspaceRole::Admin).await?;
+    let trigger = too_warm(&setup, Some(WEBHOOK)).await?;
+    let http = client::fake();
+    report(&app, 31.5).await;
+    attempted(&http, 1).await?;
+    let mut changes = app.resolve::<Changes>().await.subscribe();
+    let alarm = Alarm::query().sole().await?;
+    let mut announced = |what: &str| {
+        assert!(changes.try_recv().is_ok(), "{what} is announced");
+        while changes.try_recv().is_ok() {}
+    };
+
+    create!(AlarmDelivery {
+        alarm: &alarm,
+        channel: Channel::Webhook,
+        message: json!({ "event": "trigger.fired" }),
+        status: DeliveryStatus::Pending,
+        attempts: 0,
+        next_attempt_at: laravel::now().timestamp(),
+    })
+    .await?;
+    alarms::deliver().await?;
+    announced("a sent alert");
+
+    app.put(format!("/triggers/{}/activation", trigger.id))
+        .acting_as(&setup.user)
+        .form([("enabled", "0")])
+        .await
+        .assert_redirect();
+    announced("an alarm that ended with its trigger");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn alarms_end_with_what_raised_them(app: Application) -> laravel::Result<()> {
     let setup = setup(WorkspaceRole::Admin).await?;
     let trigger = too_warm(&setup, None).await?;
@@ -384,6 +513,11 @@ async fn the_page_lists_active_alarms_or_all_of_a_device(app: Application) -> la
         .assert_inertia()
         .has_count("alarms.data", 0);
 
+    // The last page got shorter while someone looked at it...
+    page(format!("?show=all&device={}&page=3", setup.device.id))
+        .await
+        .assert_redirect_contains(&format!("show=all&device={}&page=1", setup.device.id));
+
     let outsider = User::factory().create().await?;
     app.get(format!("/workspaces/{}/alarms", setup.workspace.id))
         .acting_as(&outsider)
@@ -409,11 +543,30 @@ async fn old_alarms_are_deleted_but_never_active_ones(app: Application) -> larav
         .await?;
     }
 
+    let old = create!(Alarm {
+        workspace_id: setup.workspace.id,
+        device: &setup.device,
+        title: "Still being sent",
+        started_at: long_ago,
+        cleared_at: Some(long_ago),
+    })
+    .await?;
+    create!(AlarmDelivery {
+        alarm: &old,
+        channel: Channel::Webhook,
+        message: json!({}),
+        status: DeliveryStatus::Pending,
+        attempts: 1,
+        next_attempt_at: now,
+    })
+    .await?;
+
     app.tick("retention").await?;
 
     let kept = Alarm::query().order_by(Alarm::id.asc()).get().await?;
     let cleared: Vec<bool> = kept.iter().map(|alarm| alarm.cleared_at.is_some()).collect();
-    assert_eq!(cleared, [false, true]);
+    assert_eq!(cleared, [false, true, true]);
+    assert_eq!(kept[2].id, old.id, "its alert is still on its way");
 
     Ok(())
 }

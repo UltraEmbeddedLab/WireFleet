@@ -9,8 +9,8 @@ use laravel::str::Uuid;
 use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::Value;
 
-use crate::alarms;
 use crate::models::{Condition, Device, Trigger, User, Workspace, WorkspacePolicy};
+use crate::{alarms, live};
 
 /// A new trigger, or the changes to one. On a change, a blank webhook URL keeps the current
 /// webhook, and `remove_webhook` drops it.
@@ -119,6 +119,7 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
     };
     member_email(&workspace, input.email.as_deref()).await?;
 
+    let watched_before = trigger.device_id;
     // The condition may hold already; the next report or check tells, and alerts if it does...
     db::transaction(async |_| {
         alarms::end(vec![trigger.id]).await?;
@@ -138,6 +139,7 @@ pub async fn update(mut trigger: Trigger, Valid(input): Valid<TriggerInput>) -> 
         Ok(())
     })
     .await?;
+    live::announce(workspace.id, watched_before).await;
 
     Ok(redirect!(index, workspace.id))
 }
@@ -146,12 +148,14 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, trigger: Trigger)
     let workspace = workspace_of(&trigger).await?;
     user.authorize(WorkspacePolicy::manage, &workspace).await?;
 
+    let device_id = trigger.device_id;
     db::transaction(async |_| {
         alarms::end(vec![trigger.id]).await?;
         trigger.delete().await?;
         Ok(())
     })
     .await?;
+    live::announce(workspace.id, device_id).await;
 
     Ok(redirect!(index, workspace.id))
 }

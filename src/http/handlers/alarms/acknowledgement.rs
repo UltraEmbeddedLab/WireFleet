@@ -2,7 +2,7 @@ use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
 use crate::live;
-use crate::models::{Alarm, AlarmPolicy, Device, User};
+use crate::models::{Alarm, AlarmPolicy, User};
 
 /// Records who takes care of an alarm. The first one stays, when two people acknowledge at once.
 pub async fn update(Authenticated(user): Authenticated<User>, alarm: Alarm) -> laravel::Result<Redirect> {
@@ -14,7 +14,7 @@ pub async fn update(Authenticated(user): Authenticated<User>, alarm: Alarm) -> l
         .acknowledged_at(Some(laravel::now().timestamp()))
         .acknowledged_by_id(Some(user.id))
         .await?;
-    live::device_changed(&Device::find_or_fail(alarm.device_id).await?).await;
+    live::announce(alarm.workspace_id, alarm.device_id).await;
 
     Ok(Redirect::back())
 }

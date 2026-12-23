@@ -120,7 +120,8 @@ export default function Show({
                             All alarms
                         </Link>
                     </div>
-                    <AlarmList alarms={alarms} canManage={canManage} ofOneDevice />
+                    {/* Acknowledging reloads the page, which shows a new token or certificate only once... */}
+                    <AlarmList alarms={alarms} canManage={canManage && !token && !certificate} ofOneDevice />
                 </section>
             )}
 

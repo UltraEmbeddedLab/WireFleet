@@ -29,9 +29,10 @@ use crate::http::handlers::workspaces;
 use crate::models::{Alarm, AlarmDelivery, Channel, DeliveryStatus, Device, Trigger, Variable, Workspace};
 use crate::{live, webhooks};
 
-/// How many alerts a trigger may send in an hour. A value that keeps crossing the threshold, or a
-/// device made to send such values, would otherwise send an email or webhook each time.
-const ALERTS_PER_HOUR: u32 = 20;
+/// About how many alarms of a trigger WireFleet alerts in an hour. A value that keeps crossing the
+/// threshold, or a device made to send such values, would otherwise send an email or webhook each
+/// time.
+const ALERTED_ALARMS_PER_HOUR: u32 = 20;
 
 /// How long to wait before the next attempt, after each failed one. The alert is given up after
 /// the last, over eight hours after the first.
@@ -44,7 +45,7 @@ const ATTEMPT_SECONDS: u32 = 60;
 /// How long a webhook may take to answer.
 const WEBHOOK_TIMEOUT_SECONDS: i64 = 10;
 
-const DELIVERIES_AT_ONCE: usize = 8;
+const DELIVERIES_AT_ONCE: i64 = 8;
 
 #[derive(Mailable)]
 #[mail(subject = "{title}")]
@@ -95,16 +96,20 @@ pub async fn record<'a>(
     let now = laravel::now().timestamp();
     let changed = db::transaction(async |_| {
         // Only one of several checks that race on the same trigger sees the change, and none does
-        // once the trigger is paused...
-        let unchanged = Trigger::query()
-            .filter(Trigger::id.eq(trigger.id) & Trigger::firing.eq(trigger.firing) & Trigger::enabled.eq(true));
-        let updated = match change {
-            Change::Started => unchanged.update().firing(true).fired_at(Some(now)).await?,
-            Change::Stopped => unchanged.update().firing(false).await?,
-        };
-        if updated == 0 {
+        // once the trigger was edited or paused...
+        let current = Trigger::query()
+            .filter(Trigger::id.eq(trigger.id))
+            .lock_for_update()
+            .first()
+            .await?;
+        let Some(mut current) = current.filter(|current| current.enabled && current.checks_like(trigger)) else {
             return Ok(false);
-        }
+        };
+        update!(current {
+            firing: holds,
+            fired_at: if holds { Some(now) } else { trigger.fired_at },
+        })
+        .await?;
 
         let alarm = match change {
             Change::Started => Some(
@@ -121,9 +126,9 @@ pub async fn record<'a>(
             Change::Stopped => clear(trigger, now).await?,
         };
         if let Some(alarm) = alarm
-            && (change == Change::Started || trigger.alert_on_clear)
+            && (change == Change::Started || current.alert_on_clear)
         {
-            store_deliveries(&alarm, trigger, device, change, &alert).await?;
+            store_deliveries(&alarm, &current, device, change, &alert).await?;
         }
 
         Ok(true)
@@ -181,28 +186,16 @@ async fn store_deliveries(
     change: Change,
     alert: &Alert<'_>,
 ) -> laravel::Result<()> {
-    let channels: Vec<Channel> = [
-        (Channel::Email, trigger.email.is_some()),
-        (Channel::Webhook, trigger.webhook_url.is_some()),
-    ]
-    .into_iter()
-    .filter_map(|(channel, used)| used.then_some(channel))
-    .collect();
-    if channels.is_empty() {
-        return Ok(());
-    }
-
-    let key = format!("trigger-alerts:{}", trigger.id);
-    if rate_limit::attempt(&key, Limit::per_hour(ALERTS_PER_HOUR))
-        .await?
-        .is_err()
-    {
-        warn!(
-            trigger = trigger.id,
-            "a trigger sent too many alerts this hour, skipping one"
-        );
-        return Ok(());
-    }
+    let channels = match change {
+        Change::Started => channels_to_alert(trigger).await?,
+        // Whoever was told about the alarm learns that it cleared, and nobody else...
+        Change::Stopped => {
+            let told = AlarmDelivery::query()
+                .filter(AlarmDelivery::alarm_id.eq(alarm.id))
+                .get();
+            told.await?.iter().map(|delivery| delivery.channel).collect()
+        }
+    };
 
     let message = json!({
         "event": change.event(),
@@ -230,6 +223,32 @@ async fn store_deliveries(
     Ok(())
 }
 
+/// Where a trigger alerts about a new alarm: nowhere, once it did so too often within the hour.
+async fn channels_to_alert(trigger: &Trigger) -> laravel::Result<Vec<Channel>> {
+    let channels: Vec<Channel> = [
+        (Channel::Email, trigger.email.is_some()),
+        (Channel::Webhook, trigger.webhook_url.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(channel, used)| used.then_some(channel))
+    .collect();
+    if channels.is_empty() {
+        return Ok(channels);
+    }
+
+    let key = format!("trigger-alerts:{}", trigger.id);
+    let limit = Limit::per_hour(ALERTED_ALARMS_PER_HOUR);
+    if rate_limit::attempt(&key, limit).await?.is_err() {
+        warn!(
+            trigger = trigger.id,
+            "a trigger alerted too often this hour, skipping an alarm"
+        );
+        return Ok(Vec::new());
+    }
+
+    Ok(channels)
+}
+
 /// Sends the alerts that are due, until none is.
 pub async fn deliver() -> laravel::Result<()> {
     loop {
@@ -238,16 +257,16 @@ pub async fn deliver() -> laravel::Result<()> {
             return Ok(());
         }
 
-        let attempts: Vec<laravel::Result<()>> = stream::iter(due)
-            .map(attempt)
-            .buffer_unordered(DELIVERIES_AT_ONCE)
-            .collect()
-            .await;
+        let at_once = due.len();
+        let attempts: Vec<laravel::Result<()>> =
+            stream::iter(due).map(attempt).buffer_unordered(at_once).collect().await;
         // An attempt that couldn't be stored would be due again right away...
         attempts.into_iter().collect::<laravel::Result<()>>()?;
     }
 }
 
+/// The next alerts to send, taking turns between workspaces and first attempts first, so receivers
+/// that don't answer hold up nobody else's alerts for long.
 async fn due() -> laravel::Result<Vec<AlarmDelivery>> {
     #[derive(db::FromRow)]
     struct Due {
@@ -256,8 +275,10 @@ async fn due() -> laravel::Result<Vec<AlarmDelivery>> {
     let (pending, now) = (DeliveryStatus::Pending, laravel::now().timestamp());
     // A receiver learns that an alarm cleared only after it learned about the alarm...
     let due: Vec<Due> = db::query!(
-        "SELECT id FROM alarm_deliveries AS delivery
-         WHERE status = {pending} AND next_attempt_at <= {now}
+        "SELECT delivery.id
+         FROM alarm_deliveries AS delivery
+         JOIN alarms AS alarm ON alarm.id = delivery.alarm_id
+         WHERE delivery.status = {pending} AND delivery.next_attempt_at <= {now}
            AND NOT EXISTS (
                SELECT 1 FROM alarm_deliveries AS earlier
                WHERE earlier.alarm_id = delivery.alarm_id
@@ -265,8 +286,10 @@ async fn due() -> laravel::Result<Vec<AlarmDelivery>> {
                  AND earlier.id < delivery.id
                  AND earlier.status = {pending}
            )
-         ORDER BY id
-         LIMIT 100"
+         ORDER BY
+             row_number() OVER (PARTITION BY alarm.workspace_id ORDER BY delivery.attempts, delivery.id),
+             delivery.id
+         LIMIT {DELIVERIES_AT_ONCE}"
     )
     .select_as()
     .await?;
@@ -321,8 +344,12 @@ async fn attempt(mut delivery: AlarmDelivery) -> laravel::Result<()> {
         return Ok(());
     }
 
+    // The alarm goes with its device, and its alerts go with it...
+    let Some(alarm) = Alarm::find(delivery.alarm_id).await? else {
+        return Ok(());
+    };
     let limit = Duration::from_secs(ATTEMPT_SECONDS.into());
-    let failure = match tokio::time::timeout(limit, send(&delivery)).await {
+    let failure = match tokio::time::timeout(limit, send(&delivery, &alarm)).await {
         Ok(Ok(())) => {
             update!(delivery {
                 attempts,
@@ -331,6 +358,7 @@ async fn attempt(mut delivery: AlarmDelivery) -> laravel::Result<()> {
                 sent_at: Some(laravel::now().timestamp()),
             })
             .await?;
+            live::announce(alarm.workspace_id, alarm.device_id).await;
             return Ok(());
         }
         Ok(Err(failure)) => failure,
@@ -357,12 +385,12 @@ async fn attempt(mut delivery: AlarmDelivery) -> laravel::Result<()> {
         next_attempt_at: now + retry_after.copied().unwrap_or_default().minutes(),
     })
     .await?;
+    live::announce(alarm.workspace_id, alarm.device_id).await;
 
     Ok(())
 }
 
-async fn send(delivery: &AlarmDelivery) -> Result<(), Failure> {
-    let alarm = Alarm::find_or_fail(delivery.alarm_id).await?;
+async fn send(delivery: &AlarmDelivery, alarm: &Alarm) -> Result<(), Failure> {
     let trigger = match alarm.trigger_id {
         Some(id) => Trigger::find(id).await?,
         None => None,
@@ -371,9 +399,12 @@ async fn send(delivery: &AlarmDelivery) -> Result<(), Failure> {
     let Some(trigger) = trigger else {
         return Err(Failure::lasting("The trigger was removed."));
     };
+    if !trigger.enabled {
+        return Err(Failure::lasting("The trigger was paused."));
+    }
 
     match delivery.channel {
-        Channel::Email => send_email(delivery, &alarm, &trigger).await,
+        Channel::Email => send_email(delivery, alarm, &trigger).await,
         Channel::Webhook => send_webhook(delivery, &trigger).await,
     }
 }
