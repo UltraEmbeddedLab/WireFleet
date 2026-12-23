@@ -17,6 +17,7 @@ pub struct Variable {
     pub unit: Option<String>,
     pub last_value: Option<serde_json::Value>,
     pub last_value_at: Option<Timestamp>,
+    /// The value the device was asked to apply, until it reports that value back.
     pub desired_value: Option<serde_json::Value>,
     pub desired_value_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -35,10 +36,21 @@ impl Variable {
         self.permission == Permission::ReadWrite
     }
 
-    pub fn pending_value(&self) -> Option<&serde_json::Value> {
-        self.desired_value
-            .as_ref()
-            .filter(|desired| self.last_value.as_ref() != Some(*desired))
+    /// Whether a value the device reported confirms the command it still waited for.
+    pub fn is_confirmed_by(&self, reported: &serde_json::Value) -> bool {
+        let Some(desired) = &self.desired_value else {
+            return false;
+        };
+        if self.value_type != ValueType::Float {
+            return desired == reported;
+        }
+
+        // `21` and `21.0` are equal numbers, though not equal JSON, and microcontrollers mostly
+        // keep 32 bits, so they report `21.299999` for `21.3`...
+        desired
+            .as_f64()
+            .zip(reported.as_f64())
+            .is_some_and(|(desired, reported)| desired as f32 == reported as f32)
     }
 }
 
@@ -87,9 +99,10 @@ impl ValueType {
             ValueType::Boolean => value.is_boolean(),
             ValueType::Integer => value.is_i64() || value.is_u64(),
             ValueType::Float => value.is_number(),
+            // PostgreSQL can't store the NUL character...
             ValueType::String => value
                 .as_str()
-                .is_some_and(|text| text.len() <= Variable::MAX_STRING_LENGTH),
+                .is_some_and(|text| text.len() <= Variable::MAX_STRING_LENGTH && !text.contains('\0')),
         }
     }
 }

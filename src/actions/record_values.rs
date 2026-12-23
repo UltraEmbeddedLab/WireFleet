@@ -1,5 +1,6 @@
 use laravel::db;
 use laravel::model::{row, update};
+use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value};
 
@@ -20,6 +21,9 @@ pub async fn record_values(mut device: Device, values: Map<String, Value>) -> la
                 last_value_at: Some(now),
             })
             .await?;
+            if variable.is_confirmed_by(value) {
+                confirm_command(&variable).await?;
+            }
         }
 
         Reading::insert(readings.iter().map(|(variable, value)| {
@@ -44,6 +48,19 @@ pub async fn record_values(mut device: Device, values: Map<String, Value>) -> la
     live::device_changed(&device).await;
 
     Ok(readings.len())
+}
+
+/// Forgets a command its device applied, so it isn't sent again once the device changes the value
+/// by itself. A newer command sent in the meantime stays.
+async fn confirm_command(variable: &Variable) -> laravel::Result<()> {
+    Variable::query()
+        .filter(Variable::id.eq(variable.id) & Variable::desired_value_at.eq(variable.desired_value_at))
+        .update()
+        .desired_value(None::<Value>)
+        .desired_value_at(None::<Timestamp>)
+        .await?;
+
+    Ok(())
 }
 
 async fn matched_readings(device: &Device, values: Map<String, Value>) -> laravel::Result<Vec<(Variable, Value)>> {

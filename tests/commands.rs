@@ -78,6 +78,82 @@ async fn devices_receive_commands_until_they_report_them(app: Application) -> la
 }
 
 #[laravel::test]
+async fn an_applied_command_is_not_sent_again_after_the_device_changes_the_value(
+    app: Application,
+) -> laravel::Result<()> {
+    let Setup { user, relay, .. } = setup(WorkspaceRole::Admin).await?;
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&user)
+        .json(json!({ "value": true }))
+        .await
+        .assert_valid(&["value"]);
+
+    // A report from before the command arrived doesn't confirm it...
+    for (reported, pending) in [
+        (false, json!({ "relay": true })),
+        (true, json!({})),
+        // Someone pressed the button on the device...
+        (false, json!({})),
+    ] {
+        app.post("/api/v1/values")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .json(json!({ "relay": reported }))
+            .await
+            .assert_ok();
+        app.get("/api/v1/values")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .await
+            .assert_ok()
+            .assert_json(pending);
+    }
+
+    let relay = Variable::find_or_fail(relay.id).await?;
+    assert_eq!(relay.last_value, Some(json!(false)));
+    assert_eq!(relay.desired_value, None);
+    assert_eq!(relay.desired_value_at, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn numbers_confirm_a_command_however_the_device_writes_them(app: Application) -> laravel::Result<()> {
+    let Setup { user, device, .. } = setup(WorkspaceRole::Admin).await?;
+    let target = create!(Variable::factory() {
+        device: &device,
+        key: "target",
+        value_type: ValueType::Float,
+        permission: Permission::ReadWrite,
+    })
+    .await?;
+
+    for (desired, reported, confirmed) in [
+        (json!(21.0), json!(21), true),
+        (json!(21.3), json!(21.299999237060547), true),
+        (json!(21.3), json!(21.4), false),
+    ] {
+        app.put(format!("/variables/{}/desired-value", target.id))
+            .acting_as(&user)
+            .json(json!({ "value": desired }))
+            .await
+            .assert_valid(&["value"]);
+        app.post("/api/v1/values")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .json(json!({ "target": reported }))
+            .await
+            .assert_ok();
+
+        let target = Variable::find_or_fail(target.id).await?;
+        assert_eq!(
+            target.desired_value.is_none(),
+            confirmed,
+            "{desired} reported as {reported}"
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn polling_for_commands_marks_the_device_as_seen(app: Application) -> laravel::Result<()> {
     let Setup { device, .. } = setup(WorkspaceRole::Owner).await?;
 

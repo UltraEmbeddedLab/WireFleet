@@ -28,6 +28,14 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - Upgraded to Laravel for Rust 0.5. People who chose "Remember me" before have to log in again
   once their session expires.
 
+### Fixed
+
+- A command is forgotten once the device reports its value. Before, it was sent again after the
+  value changed on the device itself, such as with a button, which could switch a relay back.
+- Number commands no longer wait forever when the device writes the number differently, such as
+  `21` for `21.0`, or `21.299999` for `21.3`.
+- Text values with a NUL character are refused instead of causing a server error.
+
 ## [0.1.0] - 2026-12-09
 
 The first public version of WireFleet. It's a work in progress: it works and is tested, but expect

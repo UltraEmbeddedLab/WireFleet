@@ -104,6 +104,25 @@ async fn values_must_match_the_variable_type(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
+async fn text_the_database_cant_store_is_rejected(app: Application) -> laravel::Result<()> {
+    let (device, ..) = device_with_variables().await?;
+    create!(Variable::factory() {
+        device: &device,
+        key: "message",
+        value_type: ValueType::String,
+    })
+    .await?;
+
+    app.post("/api/v1/values")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .json(json!({ "message": "two\u{0}lines" }))
+        .await
+        .assert_unprocessable();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_empty_payload_is_rejected(app: Application) -> laravel::Result<()> {
     device_with_variables().await?;
 

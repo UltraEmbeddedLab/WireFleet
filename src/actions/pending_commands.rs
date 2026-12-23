@@ -6,16 +6,12 @@ use crate::models::{Device, Permission, Variable};
 pub async fn pending_commands(device: &Device) -> laravel::Result<Map<String, Value>> {
     let variables = device
         .variables()
-        .filter(Variable::permission.eq(Permission::ReadWrite))
+        .filter(Variable::permission.eq(Permission::ReadWrite) & Variable::desired_value.is_not_null())
         .get()
         .await?;
 
     Ok(variables
-        .iter()
-        .filter_map(|variable| {
-            variable
-                .pending_value()
-                .map(|value| (variable.key.clone(), value.clone()))
-        })
+        .into_iter()
+        .filter_map(|variable| Some((variable.key, variable.desired_value?)))
         .collect())
 }

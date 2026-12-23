@@ -5,10 +5,7 @@ import { useState, type FormEvent } from 'react';
 import type { Variable } from '@/types';
 
 export function isPending(variable: Variable) {
-    return (
-        variable.desired_value !== null &&
-        JSON.stringify(variable.desired_value) !== JSON.stringify(variable.last_value)
-    );
+    return variable.desired_value !== null;
 }
 
 export function PendingNote({ variable }: { variable: Variable }) {
