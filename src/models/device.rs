@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
+
 use laravel::auth::{Access, Authenticatable, policy};
+use laravel::db::Json;
 use laravel::hash::PasswordHash;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::str::{self, Uuid};
@@ -14,6 +17,9 @@ pub struct Device {
     /// The template the device was created from, which gives it the template's new variables.
     pub template_id: Option<u64>,
     pub name: String,
+    /// Words to find the device by among others, such as `north` or `pump`: lowercase and sorted.
+    #[default]
+    pub tags: Json<Vec<String>>,
     #[serde(skip)]
     pub token_hash: String,
     /// The SHA-256 fingerprint of the device's certificate. A device with one connects over MQTT
@@ -58,9 +64,33 @@ impl Device {
     /// How long after its last message a device still counts as online.
     const ONLINE_MINUTES: i64 = 5;
 
+    const MAX_TAGS: usize = 10;
+    const MAX_TAG_LENGTH: usize = 32;
+
     pub fn is_online(&self, now: Timestamp) -> bool {
-        self.last_seen_at
-            .is_some_and(|seen| now - Self::ONLINE_MINUTES.minutes() < seen)
+        self.last_seen_at.is_some_and(|seen| Self::online_since(now) < seen)
+    }
+
+    /// Devices whose last message came after this count as online.
+    pub fn online_since(now: Timestamp) -> Timestamp {
+        now - Self::ONLINE_MINUTES.minutes()
+    }
+
+    /// The tags in a text such as `North, pump`, or what is wrong with them.
+    pub fn parse_tags(text: &str) -> Result<Vec<String>, &'static str> {
+        let tags: BTreeSet<String> = text
+            .split(',')
+            .map(|tag| tag.trim().to_lowercase())
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        if tags.len() > Self::MAX_TAGS {
+            return Err("A device has at most 10 tags.");
+        }
+        if tags.iter().any(|tag| tag.chars().count() > Self::MAX_TAG_LENGTH) {
+            return Err("A tag has at most 32 characters.");
+        }
+
+        Ok(tags.into_iter().collect())
     }
 
     // Prefixed so leaked tokens are easy to spot in logs and secret scanners...

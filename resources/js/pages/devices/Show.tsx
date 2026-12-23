@@ -18,6 +18,7 @@ import ConnectDevice from '@/components/ConnectDevice';
 import { FirmwareSetting } from '@/components/DeviceFirmware';
 import { CertificateSetting, IssuedCertificatePanel, type IssuedCertificate } from '@/components/DeviceCertificate';
 import DeviceStatus from '@/components/DeviceStatus';
+import DeviceTags from '@/components/DeviceTags';
 import { PendingNote } from '@/components/widgets/ControlWidgets';
 import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -75,6 +76,7 @@ export default function Show({
         >
             {token && <Credentials device={device} token={token} />}
             {certificate && <IssuedCertificatePanel device={device} issued={certificate} />}
+            <DeviceTags tags={device.tags} />
 
             <dl className="grid gap-px overflow-hidden rounded-xl border border-zinc-200 bg-zinc-200 shadow-xs sm:grid-cols-3">
                 <Detail label="Device ID" value={device.id} mono />
@@ -165,8 +167,17 @@ function DeviceSettings({
                                 error={errors.name}
                             />
                         </div>
+                        <div className="min-w-64 flex-1">
+                            <TextField
+                                label="Tags, separated by commas"
+                                name="tags"
+                                placeholder="north, pump"
+                                defaultValue={device.tags.join(', ')}
+                                error={errors.tags}
+                            />
+                        </div>
                         <PrimaryButton type="submit" disabled={processing}>
-                            Rename
+                            Save
                         </PrimaryButton>
                     </>
                 )}

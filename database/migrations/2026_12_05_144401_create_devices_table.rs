@@ -11,6 +11,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .constrained()
                 .null_on_delete();
             table.string("name");
+            table.jsonb("tags").default("[]");
             table.string("token_hash").unique();
             table.string("certificate_fingerprint").length(64).nullable().unique();
             table.timestamp("certificate_expires_at").nullable();

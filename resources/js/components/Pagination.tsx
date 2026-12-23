@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 
 import type { Paginated } from '@/types';
 
-/** Moves between the pages of a list that starts with the newest. */
 export default function Pagination({ page }: { page: Paginated<unknown> }) {
     if (!page.prev_page_url && !page.next_page_url) return null;
 
@@ -14,10 +13,10 @@ export default function Pagination({ page }: { page: Paginated<unknown> }) {
                 {page.from} to {page.to} of {page.total}
             </span>
             <div className="flex gap-2">
-                <PageLink href={page.prev_page_url} label="Newer">
+                <PageLink href={page.prev_page_url} label="Previous page">
                     <ChevronLeft className="size-4" />
                 </PageLink>
-                <PageLink href={page.next_page_url} label="Older">
+                <PageLink href={page.next_page_url} label="Next page">
                     <ChevronRight className="size-4" />
                 </PageLink>
             </div>

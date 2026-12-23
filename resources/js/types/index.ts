@@ -37,6 +37,8 @@ export interface Device {
     workspace_id: number;
     template_id: number | null;
     name: string;
+    /** Words to find the device by among others, lowercase and sorted. */
+    tags: string[];
     /** The SHA-256 fingerprint of the device's certificate, which it then connects with over MQTT. */
     certificate_fingerprint: string | null;
     certificate_expires_at: string | null;
@@ -240,7 +242,7 @@ export type AuditAction =
     | 'member_removed'
     | 'member_left'
     | 'device_added'
-    | 'device_renamed'
+    | 'device_changed'
     | 'device_removed'
     | 'token_replaced'
     | 'certificate_issued'

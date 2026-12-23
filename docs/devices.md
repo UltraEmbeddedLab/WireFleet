@@ -8,6 +8,9 @@ a boolean, an integer, a float or a text.
 Every device gets its own ID and token when you create it. The token is shown once; WireFleet keeps
 only its hash. Owners and admins can replace it, which closes the device's open MQTT connection.
 
+Tags such as `north` or `pump` group devices: the list of devices filters by tag, and searches by
+name or ID. A device has at most 10 tags, always in lowercase.
+
 The device page shows ready-to-use examples: curl, Python and Arduino over HTTP, and Mosquitto,
 Arduino and the Pico W (C SDK) over MQTT.
 

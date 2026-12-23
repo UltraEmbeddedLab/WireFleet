@@ -45,7 +45,7 @@ pub enum Action {
     MemberRemoved,
     MemberLeft,
     DeviceAdded,
-    DeviceRenamed,
+    DeviceChanged,
     DeviceRemoved,
     TokenReplaced,
     CertificateIssued,

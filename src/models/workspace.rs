@@ -1,4 +1,5 @@
 use laravel::auth::{Access, policy};
+use laravel::db;
 use laravel::model::{BelongsToMany, Faker, HasMany, IntoCreate, Joined, create, factory, join_row, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -41,6 +42,22 @@ impl Workspace {
             .order_by(Variable::name.asc())
             .get()
             .await
+    }
+
+    /// The tags of the workspace's devices, each once.
+    pub async fn device_tags(&self) -> laravel::Result<Vec<String>> {
+        #[derive(db::FromRow)]
+        struct Row {
+            tag: String,
+        }
+        let id = i64::try_from(self.id)?;
+        let rows: Vec<Row> = db::query!(
+            "SELECT DISTINCT jsonb_array_elements_text(tags) AS tag FROM devices WHERE workspace_id = {id} ORDER BY tag"
+        )
+        .select_as()
+        .await?;
+
+        Ok(rows.into_iter().map(|row| row.tag).collect())
     }
 
     /// A variable of one of the workspace's devices, with its device.

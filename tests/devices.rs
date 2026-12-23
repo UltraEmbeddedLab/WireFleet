@@ -1,7 +1,9 @@
 use laravel::model::{create, joined};
 use laravel::testing::prelude::*;
+use laravel::time::{Timestamp, ToSpan};
+use serde_json::Value;
 
-use app::models::{Device, Membership, User, Workspace, WorkspaceRole};
+use app::models::{AuditEntry, Device, Membership, User, Workspace, WorkspaceRole};
 
 async fn member_of_workspace(role: WorkspaceRole) -> laravel::Result<(User, Workspace)> {
     let user = User::factory().create().await?;
@@ -25,10 +27,110 @@ async fn members_see_the_devices_of_their_workspace(app: Application) -> laravel
         .assert_ok()
         .assert_inertia()
         .component("devices/Index")
-        .has_count("devices", 1)
-        .equals("devices.0.name", device.name.as_str())
-        .missing("devices.0.token_hash")
+        .has_count("devices.data", 1)
+        .equals("devices.data.0.name", device.name.as_str())
+        .missing("devices.data.0.token_hash")
         .equals("canManage", false);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_find_devices_by_name_id_tag_and_status(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Member).await?;
+    let now = laravel::now().timestamp();
+    let add = async |workspace: &Workspace, name: &'static str, tags: &[&str], last_seen_at: Option<Timestamp>| {
+        let tags: Vec<String> = tags.iter().map(ToString::to_string).collect();
+        create!(Device::factory() {
+            workspace: workspace,
+            name,
+            tags,
+            last_seen_at,
+        })
+        .await
+    };
+    let pump = add(&workspace, "Pump 100%", &["north", "pump"], Some(now)).await?;
+    add(&workspace, "Fan", &["north"], Some(now - 1.hours())).await?;
+    add(&workspace, "Lamp 1000", &[], None).await?;
+    let foreign = Workspace::factory().create().await?;
+    let elsewhere = add(&foreign, "Pump", &["secret"], Some(now)).await?;
+
+    let found = async |query: String| -> (Vec<String>, Value) {
+        let page = app
+            .get(format!("/workspaces/{}/devices{query}", workspace.id))
+            .acting_as(&user)
+            .await;
+        let page = page.assert_ok().assert_inertia();
+        let names = page
+            .prop("devices.data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|device| device["name"].as_str().map(str::to_owned))
+            .collect();
+        (names, page.prop("counts").cloned().unwrap_or_default())
+    };
+
+    let (names, counts) = found(String::new()).await;
+    assert_eq!(names, ["Fan", "Lamp 1000", "Pump 100%"]);
+    assert_eq!(counts, json!({ "all": 3, "online": 1, "offline": 2 }));
+    let (names, counts) = found("?tag=north&status=offline".to_owned()).await;
+    assert_eq!(names, ["Fan"]);
+    assert_eq!(counts, json!({ "all": 2, "online": 1, "offline": 1 }));
+    for (query, expected) in [
+        ("?search=pump".to_owned(), vec!["Pump 100%"]),
+        ("?search=100%25".to_owned(), vec!["Pump 100%"]),
+        (format!("?search={}", pump.id), vec!["Pump 100%"]),
+        (format!("?search={}", elsewhere.id), vec![]),
+        ("?tag=secret".to_owned(), vec![]),
+        ("?status=online".to_owned(), vec!["Pump 100%"]),
+        ("?status=offline".to_owned(), vec!["Fan", "Lamp 1000"]),
+        (
+            "?status=broken&search=+&tag=".to_owned(),
+            vec!["Fan", "Lamp 1000", "Pump 100%"],
+        ),
+    ] {
+        assert_eq!(found(query.clone()).await.0, expected, "{query}");
+    }
+
+    app.get(format!("/workspaces/{}/devices", workspace.id))
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("tags", json!(["north", "pump"]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_tag_devices(app: Application) -> laravel::Result<()> {
+    let (user, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    app.post(format!("/workspaces/{}/devices", workspace.id))
+        .acting_as(&user)
+        .form([("name", "Pump"), ("tags", " Pump, north ,,NORTH")])
+        .await
+        .assert_ok();
+    let device = Device::query().sole().await?;
+    assert_eq!(*device.tags, ["north", "pump"]);
+
+    let change = |tags: String| {
+        app.put(format!("/devices/{}", device.id))
+            .acting_as(&user)
+            .form([("name", "Pump".to_owned()), ("tags", tags)])
+    };
+    change("x".repeat(33)).await.assert_invalid(&["tags"]);
+    let many: Vec<String> = (0..11).map(|tag| tag.to_string()).collect();
+    change(many.join(",")).await.assert_invalid(&["tags"]);
+    assert_eq!(*Device::find_or_fail(device.id).await?.tags, ["north", "pump"]);
+
+    change("south".to_owned()).await.assert_redirect();
+    let entry = AuditEntry::query()
+        .order_by(AuditEntry::id.desc())
+        .first_or_fail()
+        .await?;
+    assert_eq!(entry.details.as_deref(), Some("Tags: north, pump → south"));
+    change(String::new()).await.assert_redirect();
+    assert!(Device::find_or_fail(device.id).await?.tags.is_empty());
 
     Ok(())
 }

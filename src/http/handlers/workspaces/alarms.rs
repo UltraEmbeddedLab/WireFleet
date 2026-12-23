@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde::{Deserialize, Serialize};
 
+use crate::http::pagination;
 use crate::models::{Alarm, Device, User, Workspace, WorkspacePolicy};
 
 const ALARMS_PER_PAGE: u64 = 25;
@@ -67,9 +68,8 @@ pub async fn index(
         .await?
         .appends(&filters)
         .map(Row::from);
-    // Alarms clear while someone looks at the last page...
-    if alarms.current_page() > alarms.last_page() {
-        return Ok(Redirect::to(alarms.url(alarms.last_page())).into_response());
+    if let Some(redirect) = pagination::back_to_last(&alarms) {
+        return Ok(redirect.into_response());
     }
     let devices = workspace.devices().order_by(Device::name.asc()).get().await?;
     let can_manage = user.can(WorkspacePolicy::manage, &workspace).await?;

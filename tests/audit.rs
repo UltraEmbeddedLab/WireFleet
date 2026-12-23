@@ -83,7 +83,7 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
     delete(format!("/devices/{}/certificate", device.id)).await;
     check(&[
         (Action::DeviceAdded, "Pico", ""),
-        (Action::DeviceRenamed, "Pico 2", "Name: Pico → Pico 2"),
+        (Action::DeviceChanged, "Pico 2", "Name: Pico → Pico 2"),
         (Action::TokenReplaced, "Pico 2", ""),
         (Action::CertificateRemoved, "Pico 2", ""),
     ])

@@ -36,6 +36,12 @@ export default function Create({ workspace, templates }: Props) {
                                 autoFocus
                                 error={errors.name}
                             />
+                            <TextField
+                                label="Tags (optional, separated by commas)"
+                                name="tags"
+                                placeholder="north, pump"
+                                error={errors.tags}
+                            />
                             {templates.length > 0 && (
                                 <SelectField
                                     label="Template (optional)"

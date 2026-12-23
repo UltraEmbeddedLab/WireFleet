@@ -81,7 +81,7 @@ impl FleetAssistant {
 #[ai::tool]
 async fn find_devices(
     agent: &FleetAssistant,
-    /// Part of a device's name. Leave it out to get every device.
+    /// Part of a device's name, or one of its tags. Leave it out to get every device.
     search: Option<String>,
 ) -> laravel::Result<Value> {
     let search = search.unwrap_or_default().to_lowercase();
@@ -94,7 +94,10 @@ async fn find_devices(
         .await?;
     let found: Vec<&Device> = devices
         .iter()
-        .filter(|device| device.name.to_lowercase().contains(search.trim()))
+        .filter(|device| {
+            let search = search.trim();
+            device.name.to_lowercase().contains(search) || device.tags.iter().any(|tag| tag == search)
+        })
         .collect();
     let now = laravel::now().timestamp();
     let shown: Vec<Value> = found
@@ -127,6 +130,7 @@ fn describe_device(device: &Device, now: Timestamp) -> Value {
 
     json!({
         "name": device.name,
+        "tags": device.tags,
         "online": device.is_online(now),
         "last_seen_at": device.last_seen_at,
         "firmware_version": device.firmware_version,

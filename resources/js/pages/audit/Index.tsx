@@ -21,7 +21,7 @@ const phrases: Record<AuditAction, string> = {
     member_removed: 'removed the member',
     member_left: 'left the workspace:',
     device_added: 'added the device',
-    device_renamed: 'renamed the device',
+    device_changed: 'changed the device',
     device_removed: 'removed the device',
     token_replaced: 'replaced the token of',
     certificate_issued: 'issued a certificate for',
