@@ -7,7 +7,7 @@ use laravel::time::ToSpan;
 
 use app::audit::{self, Actor};
 use app::models::{
-    Action, ApiKey, AuditEntry, Dashboard, Device, Firmware, Membership, Permission, Schedule, Template,
+    Action, ApiKey, AuditEntry, Dashboard, Device, Firmware, Membership, Permission, Rollout, Schedule, Template,
     TemplateVariable, Trigger, User, ValueType, Variable, Widget, Workspace, WorkspaceRole,
 };
 use app::mqtt::{Authority, Certificates};
@@ -257,11 +257,27 @@ async fn every_change_is_recorded(app: Application) -> laravel::Result<()> {
     let update = format!("/devices/{}/firmware", device.id);
     put(update.clone(), &[("firmware_id", &firmware.id.to_string())]).await;
     delete(update).await;
+    let rollout = [
+        ("firmware_id", &*firmware.id.to_string()),
+        ("at_a_time", "5"),
+        ("pause_after", "2"),
+    ];
+    post(at("rollouts"), &rollout).await;
+    let rollout = format!("/rollouts/{}", Rollout::query().sole().await?.id);
+    put(format!("{rollout}/activation"), &[("enabled", "0")]).await;
+    put(format!("{rollout}/activation"), &[("enabled", "0")]).await;
+    put(format!("{rollout}/activation"), &[("enabled", "1")]).await;
+    delete(rollout).await;
     delete(format!("/firmware/{}", firmware.id)).await;
+    let plan = "2 devices, 5 at a time, pausing after 2 failures";
     check(&[
         (Action::FirmwareAdded, "1.1.0", &format!("SHA-256 {}", firmware.sha256)),
         (Action::UpdateRequested, "Pico 2", "Firmware 1.1.0"),
         (Action::UpdateCanceled, "Pico 2", ""),
+        (Action::RolloutStarted, "1.1.0", plan),
+        (Action::RolloutPaused, "1.1.0", ""),
+        (Action::RolloutResumed, "1.1.0", ""),
+        (Action::RolloutCanceled, "1.1.0", ""),
         (Action::FirmwareRemoved, "1.1.0", ""),
     ])
     .await?;

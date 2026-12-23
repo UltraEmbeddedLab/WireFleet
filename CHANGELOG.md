@@ -34,6 +34,9 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **API for programs:** owners and admins create API keys that let programs read devices, histories
   and alarms, send commands, or manage devices, each within one workspace. See
   [docs/api.md](docs/api.md).
+- **Firmware rollouts:** update every device, or those with a tag, a few at a time. One device goes
+  first, and the rollout pauses when too many fail. See
+  [docs/firmware-updates.md](docs/firmware-updates.md#rollouts).
 - **Audit log:** owners and admins see who changed what in their workspace over the past year, and who
   sent which command, also through the assistant. See [docs/workspaces.md](docs/workspaces.md#audit-log).
 
@@ -66,6 +69,7 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
   longer acknowledged, so devices send them again instead of losing them.
 - A device's status turns to offline on an open page, even when nothing else changes.
 - The copy buttons also work when WireFleet runs without HTTPS.
+- Removing a firmware no longer leaves devices that waited for it shown as updating.
 - A device's new token or certificate stays on the page when the device reports values meanwhile.
 - Restarting WireFleet no longer alerts that devices are offline before they had time to report
   again.

@@ -1,20 +1,30 @@
 import { Form, Link } from '@inertiajs/react';
-import { Cpu, Trash2, Upload } from 'lucide-react';
+import { Cpu, Rocket, Trash2, Upload } from 'lucide-react';
 
 import EmptyState from '@/components/EmptyState';
 import PrimaryButton from '@/components/PrimaryButton';
+import { RolloutBadge, RolloutProgress } from '@/components/RolloutProgress';
+import SelectField from '@/components/SelectField';
 import TextField from '@/components/TextField';
+import { useLiveUpdates } from '@/hooks/useLiveUpdates';
 import AppLayout from '@/layouts/AppLayout';
-import type { Device, Firmware, Workspace } from '@/types';
+import type { Device, Firmware, Rollout, RolloutTally, Workspace } from '@/types';
 
 interface Props {
     workspace: Workspace;
     firmwares: Firmware[];
     devices: Device[];
+    /** The latest rollouts, with how far each got by its ID. */
+    rollouts: Rollout[];
+    tallies: Record<string, RolloutTally>;
+    /** Every tag in the workspace. */
+    tags: string[];
     canManage: boolean;
 }
 
-export default function Index({ workspace, firmwares, devices, canManage }: Props) {
+export default function Index({ workspace, firmwares, devices, rollouts, tallies, tags, canManage }: Props) {
+    useLiveUpdates(workspace.id, ['devices', 'rollouts', 'tallies']);
+
     return (
         <AppLayout
             title="Firmware"
@@ -23,12 +33,16 @@ export default function Index({ workspace, firmwares, devices, canManage }: Prop
             workspaceId={workspace.id}
         >
             {canManage && <UploadForm workspace={workspace} />}
+            {canManage && firmwares.length > 0 && devices.length > 0 && (
+                <RolloutForm workspace={workspace} firmwares={firmwares} tags={tags} />
+            )}
+            {rollouts.length > 0 && <Rollouts rollouts={rollouts} tallies={tallies} />}
 
             {firmwares.length === 0 ? (
                 <EmptyState
                     icon={Cpu}
                     title="No firmware yet"
-                    description="Upload the .bin file of a firmware build, then update a device to it from the device's page."
+                    description="Upload the .bin file of a firmware build, then roll it out to your devices, or update a single one from its page."
                 />
             ) : (
                 <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white shadow-xs">
@@ -76,7 +90,7 @@ function UploadForm({ workspace }: { workspace: Workspace }) {
             action={`/workspaces/${workspace.id}/firmware`}
             method="post"
             resetOnSuccess
-            className="mb-6 flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-6 shadow-xs"
+            className="flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-6 shadow-xs"
         >
             {({ errors, processing }) => (
                 <>
@@ -113,5 +127,102 @@ function UploadForm({ workspace }: { workspace: Workspace }) {
                 </>
             )}
         </Form>
+    );
+}
+
+function RolloutForm({ workspace, firmwares, tags }: { workspace: Workspace; firmwares: Firmware[]; tags: string[] }) {
+    return (
+        <Form
+            action={`/workspaces/${workspace.id}/rollouts`}
+            method="post"
+            className="flex flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-6 shadow-xs"
+        >
+            {({ errors, processing }) => (
+                <>
+                    <h2 className="flex items-center gap-2 font-semibold">
+                        <Rocket className="size-4 text-emerald-600" />
+                        Roll out to many devices
+                    </h2>
+                    <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                        <SelectField
+                            label="Firmware"
+                            name="firmware_id"
+                            options={firmwares.map((firmware) => ({
+                                value: firmware.id.toString(),
+                                label: firmware.version,
+                            }))}
+                            error={errors.firmware_id}
+                        />
+                        <SelectField
+                            label="Devices"
+                            name="tag"
+                            defaultValue=""
+                            options={[
+                                { value: '', label: 'Every device' },
+                                ...tags.map((tag) => ({ value: tag, label: `Tagged ${tag}` })),
+                            ]}
+                            error={errors.tag}
+                        />
+                        <TextField
+                            label="Devices at a time"
+                            name="at_a_time"
+                            type="number"
+                            min={1}
+                            max={100}
+                            defaultValue={5}
+                            required
+                            error={errors.at_a_time}
+                        />
+                        <TextField
+                            label="Pause after failures"
+                            name="pause_after"
+                            type="number"
+                            min={1}
+                            max={100}
+                            defaultValue={1}
+                            required
+                            error={errors.pause_after}
+                        />
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                        One device goes first. The others follow once it runs the new version. Devices need a connection
+                        over MQTT; those that are offline get their turn when they connect.
+                    </p>
+                    <div className="flex justify-end">
+                        <PrimaryButton type="submit" disabled={processing}>
+                            Start rollout
+                        </PrimaryButton>
+                    </div>
+                </>
+            )}
+        </Form>
+    );
+}
+
+function Rollouts({ rollouts, tallies }: { rollouts: Rollout[]; tallies: Record<string, RolloutTally> }) {
+    return (
+        <section className="flex flex-col gap-3">
+            <h2 className="text-lg font-semibold tracking-tight">Rollouts</h2>
+            <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white shadow-xs">
+                {rollouts.map((rollout) => (
+                    <li key={rollout.id} className="flex flex-col gap-3 px-5 py-4">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                            <Link href={`/rollouts/${rollout.id}`} className="font-medium hover:underline">
+                                {rollout.version}
+                            </Link>
+                            <RolloutBadge state={rollout.state} />
+                            <span className="text-zinc-500">
+                                {rollout.tag ? `Tagged ${rollout.tag}` : 'Every device'} · started{' '}
+                                {new Date(rollout.created_at).toLocaleString(undefined, {
+                                    dateStyle: 'medium',
+                                    timeStyle: 'short',
+                                })}
+                            </span>
+                        </div>
+                        {tallies[rollout.id] && <RolloutProgress tally={tallies[rollout.id]} />}
+                    </li>
+                ))}
+            </ul>
+        </section>
     );
 }

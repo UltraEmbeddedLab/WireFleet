@@ -16,9 +16,9 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use wirefleet_mqtt::packet::{Publish, QoS};
 
-use crate::live;
 use crate::models::{Device, Firmware, FirmwareState};
 use crate::mqtt::{Server, firmware_chunks_topic, firmware_topic};
+use crate::{live, rollouts};
 
 /// The bytes a device gets at once: one flash sector of an RP2350.
 pub const CHUNK_SIZE: usize = 4096;
@@ -78,36 +78,62 @@ enum Reported {
     Failed,
 }
 
-/// Asks a device to update to a firmware: it gets the announcement now when it's connected, or
-/// when it subscribes next.
+/// Asks a device to update to a firmware.
 pub async fn start(mut device: Device, firmware: &Firmware) -> laravel::Result<()> {
+    assign(&mut device, firmware).await?;
+    announce(&device, firmware).await?;
+    live::device_changed(&device).await;
+
+    Ok(())
+}
+
+/// Stores what a device should update to.
+pub async fn assign(device: &mut Device, firmware: &Firmware) -> laravel::Result<()> {
     update!(device {
         firmware_id: Some(firmware.id),
         firmware_state: Some(FirmwareState::Pending),
         firmware_progress: None::<i32>,
         firmware_error: None::<String>,
     })
-    .await?;
+    .await
+}
+
+/// Tells a device about its update now if it's connected; otherwise it learns when it subscribes.
+pub async fn announce(device: &Device, firmware: &Firmware) -> laravel::Result<()> {
     laravel::resolve::<Server>()
         .await?
-        .publish(announcement(&device, firmware));
-    live::device_changed(&device).await;
+        .publish(announcement(device, firmware));
 
     Ok(())
 }
 
 /// Stops asking a device to update.
 pub async fn cancel(mut device: Device) -> laravel::Result<()> {
+    clear(&mut device).await?;
+    live::device_changed(&device).await;
+
+    Ok(())
+}
+
+pub async fn clear(device: &mut Device) -> laravel::Result<()> {
     update!(device {
         firmware_id: None::<u64>,
         firmware_state: None::<FirmwareState>,
         firmware_progress: None::<i32>,
         firmware_error: None::<String>,
     })
-    .await?;
-    live::device_changed(&device).await;
+    .await
+}
 
-    Ok(())
+/// Stops asking a device that failed to update.
+pub async fn give_up(device: &mut Device, error: &str) -> laravel::Result<()> {
+    update!(device {
+        firmware_id: None::<u64>,
+        firmware_state: Some(FirmwareState::Failed),
+        firmware_progress: None::<i32>,
+        firmware_error: Some(error.to_owned()),
+    })
+    .await
 }
 
 /// The announcement a device gets when it subscribes while an update waits for it.
@@ -199,6 +225,9 @@ pub async fn record_status(mut device: Device, status: &[u8]) -> laravel::Result
             })
             .await?
         }
+    }
+    if device.firmware_id.is_none() {
+        rollouts::device_reported(&device).await;
     }
     live::device_changed(&device).await;
 

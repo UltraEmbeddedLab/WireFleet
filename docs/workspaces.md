@@ -17,8 +17,8 @@ owner.
 ## Audit log
 
 The audit log lists who changed what, for owners and admins: devices with their tokens and
-certificates, variables, templates, firmware, dashboards, triggers, schedules, members, API keys and
-settings, and every command someone sent. Commands the assistant prepared are marked as such, with
+certificates, variables, templates, firmware and its rollouts, dashboards, triggers, schedules,
+members, API keys and settings, and every command someone sent. Commands the assistant prepared are marked as such, with
 the member who approved them, and what programs did carries the name of their [API key](api.md).
 
 - Entries keep the names things had at the time, and tell what changed, such as

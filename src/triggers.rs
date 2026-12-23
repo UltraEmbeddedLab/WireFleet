@@ -91,7 +91,7 @@ pub async fn tick(watching_since: Inject<WatchingSince>) -> laravel::Result<()> 
 
 impl WatchingSince {
     /// Whether something that began at `start` went on for `minutes`, all while WireFleet watched.
-    fn saw_lasting(&self, start: Timestamp, minutes: i32) -> bool {
+    pub fn saw_lasting(&self, start: Timestamp, minutes: i32) -> bool {
         start.max(self.0) <= laravel::now().timestamp() - i64::from(minutes).minutes()
     }
 }

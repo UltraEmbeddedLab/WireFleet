@@ -258,6 +258,10 @@ export type AuditAction =
     | 'template_removed'
     | 'firmware_added'
     | 'firmware_removed'
+    | 'rollout_started'
+    | 'rollout_paused'
+    | 'rollout_resumed'
+    | 'rollout_canceled'
     | 'dashboard_added'
     | 'dashboard_changed'
     | 'dashboard_removed'
@@ -358,6 +362,34 @@ export interface Firmware {
     sha256: string;
     created_at: string;
     updated_at: string;
+}
+
+/** Brings many devices to a firmware, a few at a time. */
+export interface Rollout {
+    id: number;
+    /** Missing once the firmware was removed. */
+    firmware_id: number | null;
+    version: string;
+    /** The tag of the devices it is for, or every device without one. */
+    tag: string | null;
+    at_a_time: number;
+    pause_after: number;
+    /** The failures from before someone resumed it. */
+    forgiven: number;
+    state: 'running' | 'paused' | 'finished' | 'canceled';
+    ended_at: string | null;
+    created_at: string;
+}
+
+/** How many devices of a rollout are in each state. */
+export type RolloutTally = Record<RolloutDevice['state'], number>;
+
+export interface RolloutDevice {
+    id: number;
+    device_id: string;
+    state: 'waiting' | 'updating' | 'updated' | 'failed' | 'skipped';
+    error: string | null;
+    device: Device;
 }
 
 export type FirmwareState = 'pending' | 'downloading' | 'installing' | 'updated' | 'failed';

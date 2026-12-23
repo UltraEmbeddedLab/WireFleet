@@ -31,14 +31,7 @@ async fn server() -> laravel::Result<Server> {
 /// publishing marked as seen. A broker that failed to start, such as on a busy port, tries again.
 pub async fn tick(server: Inject<Server>) -> laravel::Result<()> {
     match server.broker.get() {
-        Some(broker) => {
-            let devices: Vec<Uuid> = broker
-                .connected_clients()
-                .iter()
-                .filter_map(|client_id| client_id.parse().ok())
-                .collect();
-            broker.handler().mark_seen(&devices).await;
-        }
+        Some(broker) => broker.handler().mark_seen(&server.connected_devices()).await,
         None => {
             server.start().await?;
         }
@@ -111,6 +104,13 @@ impl Server {
         if let Err(error) = broker.publish(publish) {
             warn!(%topic, %error, "could not publish over MQTT");
         }
+    }
+
+    /// The devices that are connected right now.
+    pub fn connected_devices(&self) -> Vec<Uuid> {
+        let clients = self.broker.get().map(Broker::connected_clients).unwrap_or_default();
+
+        clients.iter().filter_map(|client_id| client_id.parse().ok()).collect()
     }
 
     /// Closes a device's connection right away, such as after its token changed or it was deleted,

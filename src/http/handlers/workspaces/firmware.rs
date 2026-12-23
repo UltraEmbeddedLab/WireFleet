@@ -7,8 +7,12 @@ use laravel::storage;
 use laravel::validation::invalid;
 use sha2::{Digest, Sha256};
 
-use crate::audit;
-use crate::models::{Action, Device, Firmware, FirmwarePolicy, User, Workspace, WorkspacePolicy};
+use crate::models::{Action, Device, Firmware, FirmwarePolicy, Rollout, User, Workspace, WorkspacePolicy};
+use crate::rollouts::{self, Tally};
+use crate::{audit, firmware};
+
+/// How many of the newest rollouts the page lists.
+const LATEST_ROLLOUTS: u64 = 10;
 
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
@@ -35,11 +39,20 @@ pub async fn index(Authenticated(user): Authenticated<User>, workspace: Workspac
         .get()
         .await?;
     let devices = workspace.devices().order_by(Device::name.asc()).get().await?;
+    let rollouts = Rollout::query()
+        .filter(Rollout::workspace_id.eq(workspace.id))
+        .order_by(Rollout::id.desc())
+        .limit(LATEST_ROLLOUTS)
+        .get()
+        .await?;
+    let rollout_ids: Vec<u64> = rollouts.iter().map(|rollout| rollout.id).collect();
+    let tallies = Tally::of(&rollout_ids).await?;
+    let tags = workspace.device_tags().await?;
     let can_manage = user.can(WorkspacePolicy::manage, &workspace).await?;
 
     Ok(inertia::render(
         "firmware/Index",
-        props! { workspace, firmwares, devices, "canManage" => can_manage },
+        props! { workspace, firmwares, devices, rollouts, tallies, tags, "canManage" => can_manage },
     ))
 }
 
@@ -66,12 +79,24 @@ pub async fn store(
     Ok(redirect!(index, workspace.id))
 }
 
-/// Deletes a firmware, and its image once no firmware uses it. Devices that run it keep running it.
+/// Deletes a firmware, and its image once no firmware uses it. Devices that run it keep running
+/// it, and those that should update to it don't anymore.
 pub async fn destroy(Authenticated(user): Authenticated<User>, firmware: Firmware) -> laravel::Result<Redirect> {
     user.authorize(FirmwarePolicy::delete, &firmware).await?;
 
     let (workspace_id, path, sha256) = (firmware.workspace_id, firmware.path(), firmware.sha256.clone());
     let version = firmware.version.clone();
+    for rollout in rollouts::open_ones_of(&firmware).await? {
+        rollouts::cancel(&rollout).await?;
+        audit::record(&user, workspace_id, Action::RolloutCanceled, &version, "").await?;
+    }
+    for device in Device::query()
+        .filter(Device::firmware_id.eq(firmware.id))
+        .get()
+        .await?
+    {
+        firmware::cancel(device).await?;
+    }
     firmware.delete().await?;
     audit::record(&user, workspace_id, Action::FirmwareRemoved, &version, "").await?;
     if Firmware::query().filter(Firmware::sha256.eq(sha256)).count().await? == 0 {

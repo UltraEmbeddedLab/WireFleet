@@ -5,8 +5,8 @@ use laravel::rate_limit::Limit;
 use laravel::routing::resource;
 
 use crate::http::handlers::{
-    alarms, conversations, dashboard, dashboards, devices, new_password, password_reset_link, registration, schedules,
-    session, templates, triggers, variables, welcome, workspaces,
+    alarms, conversations, dashboard, dashboards, devices, new_password, password_reset_link, registration, rollouts,
+    schedules, session, templates, triggers, variables, welcome, workspaces,
 };
 
 pub fn routes(route: &mut Router) {
@@ -41,6 +41,8 @@ pub fn routes(route: &mut Router) {
         resource!(devices::certificate).single();
         resource!(devices::firmware).single();
         resource!(workspaces::firmware).shallow();
+        resource!(workspaces::rollouts).shallow();
+        resource!(rollouts::activation).single();
         resource!(workspaces::dashboards).shallow();
         resource!(workspaces::live).single();
         resource!(workspaces::alarms);
