@@ -79,12 +79,13 @@ pub struct Alert<'a> {
     pub reported: Option<(&'a Variable, &'a Value)>,
 }
 
-/// Records whether a trigger's condition holds now. When that changed, it raises or clears the
-/// alarm and sends the trigger's alerts.
+/// Records whether a trigger's condition held at a time, which is in the past when a device reports
+/// late. When that changed, it raises or clears the alarm and sends the trigger's alerts.
 pub async fn record<'a>(
-    trigger: &Trigger,
+    trigger: &mut Trigger,
     device: &Device,
     holds: bool,
+    at: Timestamp,
     alert: impl FnOnce(Change) -> Alert<'a>,
 ) -> laravel::Result<()> {
     if holds == trigger.firing {
@@ -93,17 +94,16 @@ pub async fn record<'a>(
 
     let change = if holds { Change::Started } else { Change::Stopped };
     let alert = alert(change);
-    let now = laravel::now().timestamp();
     let changed = db::transaction(async |_| {
         // Only one of several checks that race on the same trigger sees the change, and none does
         // once the trigger was edited or paused...
         let Some(mut current) = trigger.lock_unchanged().await? else {
-            return Ok(false);
+            return Ok(None);
         };
         update!(current {
             firing: holds,
             holding_since: None,
-            fired_at: if holds { Some(now) } else { trigger.fired_at },
+            fired_at: if holds { Some(at) } else { trigger.fired_at },
         })
         .await?;
 
@@ -116,11 +116,11 @@ pub async fn record<'a>(
                     severity: trigger.severity,
                     title: &alert.title,
                     value: alert.reported.map(|(_, value)| value.clone()),
-                    started_at: now,
+                    started_at: at,
                 })
                 .await?,
             ),
-            Change::Stopped => clear(trigger, now).await?,
+            Change::Stopped => clear(trigger, at).await?,
         };
         if let Some(alarm) = alarm
             && (change == Change::Started || current.alert_on_clear)
@@ -128,11 +128,12 @@ pub async fn record<'a>(
             store_deliveries(&alarm, &current, device, change, &alert).await?;
         }
 
-        Ok(true)
+        Ok(Some(current))
     })
     .await?;
 
-    if changed {
+    if let Some(changed) = changed {
+        *trigger = changed;
         live::device_changed(device).await;
         // The device's report doesn't wait for mail servers and webhooks...
         if let Err(error) = task::background(deliver()) {
@@ -180,7 +181,7 @@ pub async fn end(trigger_ids: Vec<u64>) -> laravel::Result<()> {
 }
 
 /// Clears the alarm a trigger raised, once its condition stopped holding.
-async fn clear(trigger: &Trigger, now: Timestamp) -> laravel::Result<Option<Alarm>> {
+async fn clear(trigger: &Trigger, at: Timestamp) -> laravel::Result<Option<Alarm>> {
     let active = Alarm::query()
         .filter(Alarm::trigger_id.eq(trigger.id) & Alarm::cleared_at.is_null())
         .first()
@@ -188,7 +189,13 @@ async fn clear(trigger: &Trigger, now: Timestamp) -> laravel::Result<Option<Alar
     let Some(mut alarm) = active else {
         return Ok(None);
     };
-    update!(alarm { cleared_at: Some(now) }).await?;
+    // A trigger that waits, or finds a device offline, raises an alarm after the last value it knew,
+    // and a late one may be from in between...
+    let cleared_at = at.max(alarm.started_at);
+    update!(alarm {
+        cleared_at: Some(cleared_at)
+    })
+    .await?;
 
     Ok(Some(alarm))
 }
@@ -349,11 +356,13 @@ impl From<laravel::Error> for Failure {
 async fn attempt(mut delivery: AlarmDelivery) -> laravel::Result<()> {
     let attempts = delivery.attempts + 1;
     let now = laravel::now().timestamp();
+    // Someone else may have claimed it since it was found to be due, before or after it was read...
     let claimed = AlarmDelivery::query()
         .filter(
             AlarmDelivery::id.eq(delivery.id)
                 & AlarmDelivery::status.eq(DeliveryStatus::Pending)
-                & AlarmDelivery::attempts.eq(delivery.attempts),
+                & AlarmDelivery::attempts.eq(delivery.attempts)
+                & AlarmDelivery::next_attempt_at.le(now),
         )
         .update()
         .attempts(attempts)

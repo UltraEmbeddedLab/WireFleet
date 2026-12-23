@@ -13,6 +13,7 @@ pub mod listeners;
 pub mod live;
 pub mod models;
 pub mod mqtt;
+pub mod report;
 pub mod retention;
 pub mod rollouts;
 pub mod routes;

@@ -3,7 +3,7 @@ use laravel::http::StatusCode;
 use laravel::rate_limit::{self, Limit};
 use laravel::str::Uuid;
 use laravel::validation::InvalidInput;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tracing::{error, warn};
 use wirefleet_mqtt::broker::{ClientInfo, ConnectRequest, Handler};
 use wirefleet_mqtt::packet::{Publish, ReasonCode};
@@ -119,8 +119,7 @@ impl Handler for Gateway {
         if publish.topic != values_topic(device_id) {
             return self.firmware(client, device_id, publish).await;
         }
-        let values: Map<String, Value> =
-            serde_json::from_slice(&publish.payload).map_err(|_| ReasonCode::PayloadFormatInvalid)?;
+        let body: Value = serde_json::from_slice(&publish.payload).map_err(|_| ReasonCode::PayloadFormatInvalid)?;
 
         let key = format!("mqtt-values:{device_id}");
         let allowed = self
@@ -142,7 +141,7 @@ impl Handler for Gateway {
             .clone()
             .scope(async {
                 let device = Device::find_or_fail(device_id).await?;
-                record_values(device, values).await
+                record_values(device, body).await
             })
             .await;
         match recorded {

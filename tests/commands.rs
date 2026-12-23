@@ -257,3 +257,29 @@ async fn switches_need_a_writable_boolean(app: Application) -> laravel::Result<(
 
     Ok(())
 }
+
+#[laravel::test]
+async fn values_from_before_a_command_do_not_confirm_it(app: Application) -> laravel::Result<()> {
+    let Setup { user, relay, .. } = setup(WorkspaceRole::Admin).await?;
+    app.put(format!("/variables/{}/desired-value", relay.id))
+        .acting_as(&user)
+        .json(json!({ "value": true }))
+        .await
+        .assert_valid(&["value"]);
+    let now = laravel::now().timestamp().as_second();
+
+    for (measured_at, pending) in [(now - 600, json!({ "relay": true })), (now, json!({}))] {
+        app.post("/api/v1/values")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .json(json!([{ "at": measured_at, "values": { "relay": true } }]))
+            .await
+            .assert_ok();
+        app.get("/api/v1/values")
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .await
+            .assert_ok()
+            .assert_json(pending);
+    }
+
+    Ok(())
+}

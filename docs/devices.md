@@ -37,6 +37,35 @@ curl https://wirefleet.example.com/api/v1/values -H "Authorization: Bearer DEVIC
 Both endpoints allow 120 requests a minute per device. A device with a
 [certificate](mqtt-tls.md#device-certificates) can't use the HTTP API with its token any more.
 
+## Sending values measured earlier
+
+A device that keeps its measurements while it has no network sends them afterwards as a batch: a
+JSON array of values with the time they were measured, over HTTP or MQTT, to the same address as
+other values.
+
+```sh
+curl -X POST https://wirefleet.example.com/api/v1/values \
+  -H "Authorization: Bearer DEVICE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '[{"at": 1798009200, "values": {"temperature": 21.5, "relay": true}},
+       {"at": 1798009210, "values": {"temperature": 21.7}}]'
+```
+
+- `at` is Unix time in **seconds**, with a fraction if you like, or a text such as
+  `2026-12-23T07:00:00Z`. A device needs a clock that is set, such as over NTP: WireFleet refuses
+  times before 2020 or more than 5 minutes ahead.
+- A batch carries up to 500 values. One wrong key, value or time refuses all of it, and the answer
+  names each, such as `1.values.humidity` for the second entry.
+- Send the oldest values first. The latest value of a variable never goes back in time, so values
+  that are older than it only complete the history. Newer ones are also checked against
+  [triggers](automations.md#triggers), in the order they were measured.
+- When the answer got lost, send the same batch again. A variable has one value at a time, so
+  nothing is stored twice; two measurements within the same second need fractions.
+- A value confirms a command only when it was measured after the command was sent.
+- Over MQTT, publish with QoS 1 and forget the values once the PUBACK arrived. An MQTT 3.1.1 PUBACK
+  doesn't tell that a batch was refused, so try yours over HTTP first, and stay below 120 messages a
+  minute.
+
 ## Connecting over MQTT
 
 WireFleet runs its own MQTT 3.1.1 and 5.0 broker, built on the reusable
@@ -46,7 +75,7 @@ WireFleet runs its own MQTT 3.1.1 and 5.0 broker, built on the reusable
 | --- | --- |
 | Client ID and user name | The device ID |
 | Password | The device token, or none when the device has a [certificate](mqtt-tls.md#device-certificates) |
-| Values | Publish a JSON object such as `{"temperature": 21.5}` to `devices/{id}/values`, QoS 0 or 1 |
+| Values | Publish a JSON object such as `{"temperature": 21.5}` to `devices/{id}/values`, QoS 0 or 1, or a [batch](#sending-values-measured-earlier) of earlier ones |
 | Commands | Subscribe to `devices/{id}/commands`. Desired values of read & write variables arrive as JSON such as `{"relay": true}`, and pending ones right after subscribing |
 
 - A device may only use its own topics. MQTT 5.0 devices learn why values were refused from the
@@ -91,7 +120,8 @@ Every value a device sends is kept as a reading, which dashboards chart. A devic
 admins can limit how long it keeps them on its Settings page: 7, 30 or 90 days, one or two years,
 or forever, the default.
 
-- WireFleet deletes readings past the limit every hour. Deleted readings can't be recovered.
+- WireFleet deletes readings past the limit every hour, also ones that arrive late. Deleted readings
+  can't be recovered.
 - A variable's history page, linked from its device and its dashboard widgets, shows a chart, the
   average, lowest and highest value, and the latest readings over 1 hour to 90 days.
 - Anyone in the workspace can download a variable's readings as CSV from its device's page, or

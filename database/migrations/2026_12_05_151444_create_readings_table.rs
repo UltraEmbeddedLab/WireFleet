@@ -8,7 +8,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.jsonb("value");
             table.timestamp("recorded_at");
 
-            table.index(["variable_id", "recorded_at"]);
+            table.unique(["variable_id", "recorded_at"]);
         })
         .await
 }

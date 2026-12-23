@@ -318,7 +318,7 @@ async fn a_backlog_of_one_workspace_does_not_hold_up_another(app: Application) -
 #[laravel::test]
 async fn a_check_from_before_an_edit_raises_no_alarm(_app: Application) -> laravel::Result<()> {
     let setup = setup(WorkspaceRole::Member).await?;
-    let read_before = too_warm(&setup, None).await?;
+    let mut read_before = too_warm(&setup, None).await?;
     let mut trigger = Trigger::find_or_fail(read_before.id).await?;
     let alert = |_| alarms::Alert {
         title: "Too warm".to_owned(),
@@ -330,10 +330,11 @@ async fn a_check_from_before_an_edit_raises_no_alarm(_app: Application) -> larav
         threshold: Some(json!(40.0))
     })
     .await?;
-    alarms::record(&read_before, &setup.device, true, alert).await?;
+    let now = laravel::now().timestamp();
+    alarms::record(&mut read_before, &setup.device, true, now, alert).await?;
     assert_eq!(active_alarms().await?, 0);
 
-    alarms::record(&trigger, &setup.device, true, alert).await?;
+    alarms::record(&mut trigger, &setup.device, true, now, alert).await?;
     assert_eq!(active_alarms().await?, 1);
 
     Ok(())

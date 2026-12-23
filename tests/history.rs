@@ -94,8 +94,8 @@ async fn an_absurd_reading_doesnt_break_the_history(app: Application) -> laravel
     app.travel_to(NOW.parse::<Timestamp>()?);
     let Setup { temperature, .. } = setup().await?;
     let now = laravel::now().timestamp();
-    for value in [json!(20), json!(-1e300), json!(1e300), json!(1e300)] {
-        report(&temperature, value, now).await?;
+    for (value, seconds_ago) in [(json!(20), 0), (json!(-1e300), 1), (json!(1e300), 2), (json!(1e300), 3)] {
+        report(&temperature, value, now - seconds_ago.seconds()).await?;
     }
 
     let history = History::of(&[temperature.id], Period::Day).await?;

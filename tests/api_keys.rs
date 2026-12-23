@@ -192,11 +192,7 @@ async fn programs_read_devices_histories_and_alarms(app: Application) -> laravel
         value_type: ValueType::Float,
     })
     .await?;
-    app::actions::record_values(
-        device.clone(),
-        json!({ "temperature": 21.5 }).as_object().cloned().unwrap_or_default(),
-    )
-    .await?;
+    app::actions::record_values(device.clone(), json!({ "temperature": 21.5 })).await?;
     create!(Alarm {
         workspace_id: workspace.id,
         device_id: device.id,

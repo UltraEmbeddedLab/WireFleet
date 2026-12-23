@@ -34,6 +34,10 @@ contain breaking changes; they are listed under **Changed** or **Removed** with 
 - **API for programs:** owners and admins create API keys that let programs read devices, histories
   and alarms, send commands, or manage devices, each within one workspace. See
   [docs/api.md](docs/api.md).
+- **Values measured earlier:** a device that was offline sends its measurements afterwards, up to 500
+  at once with their times, over HTTP or MQTT. They complete the charts, raise the alarms they would
+  have on time, and may be sent twice without being stored twice. See
+  [docs/devices.md](docs/devices.md#sending-values-measured-earlier).
 - **Edit dashboards:** rename a dashboard, change what its widgets show, and move them around.
 - **Triggers on templates:** a template's triggers are added to every device made from it, and changed or
   removed on all of them at once. See [docs/devices.md](docs/devices.md#templates).

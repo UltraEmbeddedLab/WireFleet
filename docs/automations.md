@@ -15,6 +15,9 @@ stopped holding in between, so a device reporting every few seconds doesn't floo
   instead of a new one each time.
 - The **severity** (info, warning or critical) shows on the alarm and is part of webhooks. The
   subject of a critical alarm's email starts with "Critical".
+- Values a device [measured earlier](devices.md#sending-values-measured-earlier) raise and clear the
+  alarms they would have on time, with the times they were measured, and their alerts name that time.
+  Values older than the last one a trigger already knew raise nothing.
 - A device counts as offline after 2 minutes at the earliest. After WireFleet itself was down,
   devices get their full time to report again before anyone is told they're offline.
 - A trigger may also alert when its condition stops holding: a value back to normal, or a device

@@ -4,6 +4,7 @@ use std::time::Duration;
 use laravel::db;
 use laravel::model::{create, joined, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 use serde_json::Value;
 use tokio::time::timeout;
 use wirefleet_mqtt::Error;
@@ -390,6 +391,8 @@ async fn devices_publish_a_limited_number_of_values_a_minute(app: Application) -
 
     for _ in 0..120 {
         client.publish(reading()).await?;
+        // A variable has one value at a time...
+        app.travel(1.microseconds());
     }
     assert!(matches!(
         client.publish(reading()).await,
@@ -417,6 +420,39 @@ async fn devices_cant_publish_retained_messages(app: Application) -> laravel::Re
         assert!(client.publish(retained).await.is_err());
     }
     assert_eq!(temperature.readings().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn devices_publish_values_they_measured_earlier(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup().await?;
+    let address = start_broker(&app).await?;
+    let start = laravel::now().timestamp().as_second() - 600;
+    let batch = |at: i64| Publish {
+        topic: values_topic(device.id),
+        ..values(json!([
+            { "at": at, "values": { "temperature": 20 } },
+            { "at": at + 10, "values": { "temperature": 21 } },
+        ]))
+    };
+
+    for protocol in [V311, V5] {
+        let (client, _) = connect_device(address, protocol, &device).await;
+        client.publish(batch(start)).await?;
+        client.disconnect().await?;
+    }
+    assert_eq!(temperature.readings().count().await?, 2);
+    let temperature = Variable::find_or_fail(temperature.id).await?;
+    assert_eq!(temperature.last_value, Some(json!(21)));
+
+    let (client, _) = connect_device(address, V5, &device).await;
+    assert!(matches!(
+        client.publish(batch(0)).await,
+        Err(Error::Rejected(ReasonCode::PayloadFormatInvalid))
+    ));
 
     Ok(())
 }

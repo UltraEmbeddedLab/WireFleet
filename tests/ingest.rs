@@ -1,5 +1,7 @@
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
 use app::models::{Device, Permission, Reading, ValueType, Variable};
 
@@ -151,6 +153,163 @@ async fn devices_cannot_write_another_devices_variables(app: Application) -> lar
     assert_eq!(Reading::query().count().await?, 0);
     let other = Variable::find_or_fail(other.id).await?;
     assert_eq!(other.last_value, None);
+
+    Ok(())
+}
+
+async fn send(app: &Application, body: serde_json::Value) -> TestResponse {
+    app.post("/api/v1/values")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .json(body)
+        .await
+}
+
+fn at(time: &str) -> Timestamp {
+    time.parse().expect("a time in the test")
+}
+
+#[laravel::test]
+async fn devices_send_values_they_measured_earlier(app: Application) -> laravel::Result<()> {
+    let (device, temperature, relay) = device_with_variables().await?;
+    app.travel_to(at("2026-12-23T08:00:00Z"));
+
+    let batch = json!([
+        { "at": 1_798_009_200, "values": { "temperature": 21.5, "relay": true } },
+        { "at": 1_798_009_210.25, "values": { "temperature": 22 } },
+        { "at": "2026-12-23T08:05:00+01:00", "values": { "temperature": 23.5 } },
+    ]);
+    for _ in 0..2 {
+        // A device that didn't get the answer sends the same batch again...
+        send(&app, batch.clone())
+            .await
+            .assert_ok()
+            .assert_json(json!({ "accepted": 4 }));
+    }
+
+    let readings = temperature
+        .readings()
+        .order_by(Reading::recorded_at.asc())
+        .get()
+        .await?;
+    let readings: Vec<_> = readings
+        .iter()
+        .map(|reading| (reading.recorded_at, reading.value.clone()))
+        .collect();
+    assert_eq!(
+        readings,
+        [
+            (at("2026-12-23T07:00:00Z"), json!(21.5)),
+            (at("2026-12-23T07:00:10.25Z"), json!(22)),
+            (at("2026-12-23T07:05:00Z"), json!(23.5)),
+        ]
+    );
+    assert_eq!(relay.readings().count().await?, 1);
+    let temperature = Variable::find_or_fail(temperature.id).await?;
+    assert_eq!(temperature.last_value, Some(json!(23.5)));
+    assert_eq!(temperature.last_value_at, Some(at("2026-12-23T07:05:00Z")));
+    let last_seen_at = Device::find_or_fail(device.id).await?.last_seen_at;
+    assert!(last_seen_at >= Some(at("2026-12-23T08:00:00Z")), "it is online now");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn late_values_complete_the_history_and_keep_the_last_value(app: Application) -> laravel::Result<()> {
+    let (_, temperature, _) = device_with_variables().await?;
+    let an_hour_ago = laravel::now().timestamp().as_second() - 3600;
+
+    send(&app, json!({ "temperature": 25 })).await.assert_ok();
+    send(
+        &app,
+        json!([
+            { "at": an_hour_ago + 10, "values": { "temperature": 19 } },
+            { "at": an_hour_ago, "values": { "temperature": 18 } },
+        ]),
+    )
+    .await
+    .assert_ok();
+
+    let temperature = Variable::find_or_fail(temperature.id).await?;
+    assert_eq!(temperature.last_value, Some(json!(25)));
+    assert_eq!(temperature.readings().count().await?, 3);
+
+    // The order in a batch doesn't matter...
+    send(
+        &app,
+        json!([
+            { "at": an_hour_ago + 3605, "values": { "temperature": 27 } },
+            { "at": an_hour_ago + 3602, "values": { "temperature": 26 } },
+        ]),
+    )
+    .await
+    .assert_ok();
+    let temperature = Variable::find_or_fail(temperature.id).await?;
+    assert_eq!(temperature.last_value, Some(json!(27)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_batch_with_a_wrong_entry_is_rejected_whole(app: Application) -> laravel::Result<()> {
+    let (_, temperature, _) = device_with_variables().await?;
+    let now = laravel::now().timestamp().as_second();
+    let entry = |at: serde_json::Value| json!({ "at": at, "values": { "temperature": 20 } });
+
+    send(
+        &app,
+        json!([
+            entry(json!(now)),
+            entry(json!(now + 3600)),
+            entry(json!(12)),
+            entry(json!(now * 1000)),
+            entry(json!("2026-12-23 08:00")),
+            { "values": { "temperature": 20 } },
+            21.5,
+        ]),
+    )
+    .await
+    .assert_unprocessable()
+    .assert_invalid(&["1.at", "2.at", "3.at", "4.at", "5", "6"])
+    .assert_valid(&["0.at"]);
+    send(
+        &app,
+        json!([entry(json!(now)), { "at": now, "values": { "humidity": 40, "relay": 1 } }]),
+    )
+    .await
+    .assert_unprocessable()
+    .assert_invalid(&["1.values.humidity", "1.values.relay"]);
+    for body in [json!([]), json!([{ "at": now, "values": {} }]), json!(21.5)] {
+        send(&app, body)
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["values"]);
+    }
+
+    assert_eq!(temperature.readings().count().await?, 0);
+
+    // A clock may be a little ahead...
+    send(&app, json!([entry(json!(now + 60))])).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_batch_holds_up_to_500_values(app: Application) -> laravel::Result<()> {
+    let (_, temperature, _) = device_with_variables().await?;
+    let start = laravel::now().timestamp().as_second() - 3600;
+    let batch = |count: i64| -> serde_json::Value {
+        (0..count)
+            .map(|second| json!({ "at": start + second, "values": { "temperature": second } }))
+            .collect()
+    };
+
+    send(&app, batch(501)).await.assert_unprocessable();
+    send(&app, batch(500))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "accepted": 500 }));
+
+    assert_eq!(temperature.readings().count().await?, 500);
 
     Ok(())
 }

@@ -12,6 +12,7 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 use tracing::error;
 
+use crate::actions::Reported;
 use crate::alarms::{self, Alert, Change};
 use crate::models::{Condition, Device, TemplateTrigger, TemplateVariable, Trigger, Variable, with_unit};
 
@@ -25,8 +26,15 @@ async fn watching_since() -> laravel::Result<WatchingSince> {
 }
 
 /// Checks the triggers of the variables a device just reported.
-pub async fn check_values(device: &Device, readings: &[(Variable, Value)]) {
-    let variable_ids: Vec<Option<u64>> = readings.iter().map(|(variable, _)| Some(variable.id)).collect();
+pub async fn check_values(device: &Device, reported: &[Reported]) {
+    let variable_ids: Vec<Option<u64>> = reported
+        .iter()
+        .filter(|reported| !reported.news().is_empty())
+        .map(|reported| Some(reported.variable.id))
+        .collect();
+    if variable_ids.is_empty() {
+        return;
+    }
     let triggers = Trigger::query()
         .filter(Trigger::variable_id.is_in(variable_ids) & Trigger::enabled.eq(true))
         .get()
@@ -36,30 +44,48 @@ pub async fn check_values(device: &Device, readings: &[(Variable, Value)]) {
         Err(error) => return error!(device = %device.id, %error, "failed to read a device's triggers"),
     };
 
-    for trigger in &triggers {
-        let reported = readings
+    for trigger in triggers {
+        let trigger_id = trigger.id;
+        let of_variable = reported
             .iter()
-            .find(|(variable, _)| Some(variable.id) == trigger.variable_id);
-        let Some((variable, value)) = reported else {
+            .find(|reported| Some(reported.variable.id) == trigger.variable_id);
+        let Some(reported) = of_variable else {
             continue;
         };
-        let holds = trigger.holds_for(value);
-        let checked = match trigger.hold_minutes {
-            // It fires once `tick` finds that the condition held for long enough...
-            Some(_) if !trigger.firing => remember(trigger, holds).await,
-            _ => record_value(trigger, device, variable, value, holds).await,
-        };
         // One trigger's problem must not keep the others from alerting...
-        if let Err(error) = checked {
-            error!(trigger = trigger.id, %error, "failed to check a trigger");
+        if let Err(error) = check_reported(trigger, device, reported).await {
+            error!(trigger = trigger_id, %error, "failed to check a trigger");
         }
     }
+}
+
+/// Goes through the new values of a variable in the order the device measured them, so the ones it
+/// sends late raise and clear the alarms they would have on time.
+async fn check_reported(mut trigger: Trigger, device: &Device, reported: &Reported) -> laravel::Result<()> {
+    for (at, value) in reported.news() {
+        let holds = trigger.holds_for(value);
+        let waits = match (trigger.hold_minutes, trigger.holding_since) {
+            _ if trigger.firing => false,
+            (None, _) => false,
+            // A batch tells how long the condition held...
+            (Some(minutes), Some(since)) if holds && reported.is_batch => *at < since + i64::from(minutes).minutes(),
+            // ...and otherwise `tick` finds out.
+            (Some(_), _) => true,
+        };
+        if waits {
+            remember(&mut trigger, holds, *at).await?;
+        } else {
+            record_value(&mut trigger, device, &reported.variable, value, holds, *at).await?;
+        }
+    }
+
+    Ok(())
 }
 
 /// Checks every minute whether devices went offline or came back, and which conditions held for
 /// long enough.
 pub async fn tick(watching_since: Inject<WatchingSince>) -> laravel::Result<()> {
-    let triggers = Trigger::query()
+    let mut triggers = Trigger::query()
         .filter(
             Trigger::enabled.eq(true)
                 & (Trigger::condition.eq(Condition::Offline) | Trigger::holding_since.is_not_null()),
@@ -73,7 +99,7 @@ pub async fn tick(watching_since: Inject<WatchingSince>) -> laravel::Result<()> 
     let device_ids: Vec<Uuid> = triggers.iter().map(|trigger| trigger.device_id).collect();
     let devices = Device::query().filter(Device::id.is_in(device_ids)).get().await?;
 
-    for trigger in &triggers {
+    for trigger in &mut triggers {
         let Some(device) = devices.iter().find(|device| device.id == trigger.device_id) else {
             continue;
         };
@@ -96,7 +122,7 @@ impl WatchingSince {
     }
 }
 
-async fn check_presence(trigger: &Trigger, device: &Device, watching_since: &WatchingSince) -> laravel::Result<()> {
+async fn check_presence(trigger: &mut Trigger, device: &Device, watching_since: &WatchingSince) -> laravel::Result<()> {
     // A device that never connected has nothing to alert about yet...
     let (Some(last_seen_at), Some(minutes)) = (device.last_seen_at, trigger.offline_minutes) else {
         return Ok(());
@@ -106,24 +132,30 @@ async fn check_presence(trigger: &Trigger, device: &Device, watching_since: &Wat
         return Ok(());
     }
 
-    alarms::record(trigger, device, is_quiet, |change| match change {
-        Change::Started => Alert {
-            title: format!("{} is offline", device.name),
-            details: format!("{} sent nothing for {}.", device.name, in_minutes(minutes)),
-            reported: None,
+    alarms::record(
+        trigger,
+        device,
+        is_quiet,
+        laravel::now().timestamp(),
+        |change| match change {
+            Change::Started => Alert {
+                title: format!("{} is offline", device.name),
+                details: format!("{} sent nothing for {}.", device.name, in_minutes(minutes)),
+                reported: None,
+            },
+            Change::Stopped => Alert {
+                title: format!("{} is back online", device.name),
+                details: format!("{} reports again.", device.name),
+                reported: None,
+            },
         },
-        Change::Stopped => Alert {
-            title: format!("{} is back online", device.name),
-            details: format!("{} reports again.", device.name),
-            reported: None,
-        },
-    })
+    )
     .await
 }
 
 /// Raises the alarm of a trigger that waits, once its condition held for long enough. The last
 /// value a device reported counts until it reports another.
-async fn check_held(trigger: &Trigger, device: &Device, watching_since: &WatchingSince) -> laravel::Result<()> {
+async fn check_held(trigger: &mut Trigger, device: &Device, watching_since: &WatchingSince) -> laravel::Result<()> {
     let (Some(holding_since), Some(minutes), Some(variable_id)) =
         (trigger.holding_since, trigger.hold_minutes, trigger.variable_id)
     else {
@@ -137,37 +169,52 @@ async fn check_held(trigger: &Trigger, device: &Device, watching_since: &Watchin
         return Ok(());
     };
 
-    record_value(trigger, device, &variable, value, true).await
+    record_value(trigger, device, &variable, value, true, laravel::now().timestamp()).await
 }
 
 /// Remembers since when the condition of a trigger that waits holds.
-async fn remember(trigger: &Trigger, holds: bool) -> laravel::Result<()> {
+async fn remember(trigger: &mut Trigger, holds: bool, at: Timestamp) -> laravel::Result<()> {
     if holds == trigger.holding_since.is_some() {
         return Ok(());
     }
 
-    db::transaction(async |_| {
-        if let Some(mut current) = trigger.lock_unchanged().await? {
-            update!(current {
-                holding_since: holds.then(|| laravel::now().timestamp())
-            })
-            .await?;
-        }
-        Ok(())
+    let changed = db::transaction(async |_| {
+        let Some(mut current) = trigger.lock_unchanged().await? else {
+            return Ok(None);
+        };
+        update!(current {
+            holding_since: holds.then_some(at)
+        })
+        .await?;
+
+        Ok(Some(current))
     })
-    .await
+    .await?;
+    if let Some(changed) = changed {
+        *trigger = changed;
+    }
+
+    Ok(())
 }
 
 async fn record_value(
-    trigger: &Trigger,
+    trigger: &mut Trigger,
     device: &Device,
     variable: &Variable,
     value: &Value,
     holds: bool,
+    at: Timestamp,
 ) -> laravel::Result<()> {
-    alarms::record(trigger, device, holds, |change| Alert {
-        title: title(trigger, device, variable, change),
-        details: format!("{} reported {}.", variable.name, variable.with_unit(value)),
+    // Whoever reads the alert would take a value that arrives late for the current one...
+    let time = match at < laravel::now().timestamp() - 1.minutes() {
+        true => at.strftime(" at %Y-%m-%d %H:%M UTC").to_string(),
+        false => String::new(),
+    };
+    let checked = trigger.clone();
+
+    alarms::record(trigger, device, holds, at, |change| Alert {
+        title: title(&checked, device, variable, change),
+        details: format!("{} reported {}{time}.", variable.name, variable.with_unit(value)),
         reported: Some((variable, value)),
     })
     .await

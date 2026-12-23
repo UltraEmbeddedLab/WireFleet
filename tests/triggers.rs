@@ -4,7 +4,7 @@ use laravel::mail;
 use laravel::model::{create, joined, update};
 use laravel::task;
 use laravel::testing::prelude::*;
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 
 use app::alarms::TriggerFired;
 use app::models::{
@@ -843,6 +843,117 @@ async fn alerts_stop_reaching_people_who_left_the_workspace(app: Application) ->
     report(&app, json!({ "temperature": 31.5 })).await;
 
     mail.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn values_that_arrive_late_raise_the_alarms_they_would_have_on_time(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    let mail = mail::fake();
+    app.travel_to("2026-12-23T09:00:00Z".parse::<Timestamp>()?);
+    app.freeze_time();
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        offline_minutes: None,
+        email: Some("alerts@example.com"),
+        alert_on_clear: true,
+    })
+    .await?;
+    let start = "2026-12-23T07:00:00Z".parse::<Timestamp>()?;
+    let batch = |values: &[(i64, i64)]| -> serde_json::Value {
+        values
+            .iter()
+            .map(|(minute, value)| json!({ "at": (start + minute.minutes()).to_string(), "values": { "temperature": value } }))
+            .collect()
+    };
+
+    let outage = batch(&[(0, 25), (10, 31), (20, 35), (30, 28), (40, 33)]);
+    for _ in 0..2 {
+        report(&app, outage.clone()).await;
+    }
+
+    let alarms = Alarm::query().order_by(Alarm::id.asc()).get().await?;
+    let lasted: Vec<_> = alarms
+        .iter()
+        .map(|alarm| (alarm.started_at, alarm.cleared_at))
+        .collect();
+    let minute = |minute: i64| start + minute.minutes();
+    assert_eq!(
+        lasted,
+        [(minute(10), Some(minute(30))), (minute(40), None)],
+        "the batch that came twice changes nothing"
+    );
+    assert_eq!(alarms[0].value, Some(json!(31)));
+    mail.assert_sent_times::<TriggerFired>(3);
+    let details = format!("{} reported 31 °C at 2026-12-23 07:10 UTC.", temperature.name);
+    mail.assert_sent_where::<TriggerFired>(|sent| sent.mailable().details == details);
+
+    // What is older than the last value says nothing about now...
+    report(&app, batch(&[(35, 20)])).await;
+    assert_eq!(Alarm::query().count().await?, 2);
+    assert!(Trigger::query().sole().await?.firing);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_batch_tells_how_long_a_condition_held(app: Application) -> laravel::Result<()> {
+    let Setup {
+        device, temperature, ..
+    } = setup(WorkspaceRole::Admin).await?;
+    app.travel_to("2026-12-23T07:50:00Z".parse::<Timestamp>()?);
+    app.freeze_time();
+    watch_for_a_while(&app).await;
+    create!(Trigger::factory() {
+        device: &device,
+        variable_id: Some(temperature.id),
+        condition: Condition::Above,
+        threshold: Some(json!(30.0)),
+        hold_minutes: Some(5),
+        offline_minutes: None,
+    })
+    .await?;
+    let start = "2026-12-23T07:00:00Z".parse::<Timestamp>()?;
+    let batch = |values: &[(i64, i64)]| -> serde_json::Value {
+        values
+            .iter()
+            .map(|(minute, value)| json!({ "at": (start + minute.minutes()).to_string(), "values": { "temperature": value } }))
+            .collect()
+    };
+    let lasted = async || -> laravel::Result<Vec<_>> {
+        let alarms = Alarm::query().order_by(Alarm::id.asc()).get().await?;
+        Ok(alarms
+            .iter()
+            .map(|alarm| (alarm.started_at, alarm.cleared_at))
+            .collect())
+    };
+    let minute = |minute: i64| start + minute.minutes();
+
+    report(
+        &app,
+        batch(&[(0, 31), (3, 32), (4, 25), (10, 31), (13, 31), (16, 33), (20, 25)]),
+    )
+    .await;
+    assert_eq!(lasted().await?, [(minute(16), Some(minute(20)))]);
+
+    // The last value of a batch counts until the device reports another, like any value...
+    report(&app, batch(&[(58, 34)])).await;
+    app.tick("triggers").await?;
+    assert_eq!(lasted().await?.len(), 1);
+    app.travel(3.minutes());
+    app.tick("triggers").await?;
+    assert_eq!(lasted().await?.len(), 2);
+
+    // ...and one from before WireFleet noticed doesn't end the alarm before it started.
+    report(&app, batch(&[(61, 25)])).await;
+    let (started_at, cleared_at) = lasted().await?[1];
+    assert_eq!(cleared_at, Some(started_at));
 
     Ok(())
 }

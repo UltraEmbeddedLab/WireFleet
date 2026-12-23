@@ -1,7 +1,7 @@
 use laravel::auth::Authenticated;
 use laravel::model::update;
 use laravel::prelude::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::actions::{pending_commands, record_values};
 use crate::models::Device;
@@ -18,9 +18,7 @@ pub async fn index(Authenticated(mut device): Authenticated<Device>) -> laravel:
 }
 
 pub async fn store(Authenticated(device): Authenticated<Device>, request: Request) -> laravel::Result<Json<Value>> {
-    let values: Map<String, Value> = request.json()?;
-
-    let accepted = record_values(device, values).await?;
+    let accepted = record_values(device, request.json()?).await?;
 
     Ok(Json(json!({ "accepted": accepted })))
 }
