@@ -10,8 +10,8 @@ use serde_json::Value;
 use app::ai::agents::FleetAssistant;
 use app::ai::replies::{self, Input};
 use app::models::{
-    CallState, Conversation, ConversationMessage, Device, Membership, Permission, Reading, Trigger, User, ValueType,
-    Variable, Workspace, WorkspaceRole,
+    Alarm, CallState, Conversation, ConversationMessage, Device, Membership, Permission, Reading, Trigger, User,
+    ValueType, Variable, Workspace, WorkspaceRole,
 };
 
 struct Setup {
@@ -150,6 +150,7 @@ async fn tools_only_reach_the_conversations_workspace(app: Application) -> larav
                     json!({ "variable_id": other.relay.id, "period": "24h" }),
                 ),
                 ("list_automations".to_owned(), json!({})),
+                ("list_alarms".to_owned(), json!({ "only_active": true })),
             ]),
             Reply::text("Done."),
         ])
@@ -159,6 +160,21 @@ async fn tools_only_reach_the_conversations_workspace(app: Application) -> larav
         email: Some("secret-recipient@example.com".to_owned()),
     })
     .await?;
+
+    for (setup, title, cleared_at) in [
+        (&own, "Own alarm", None),
+        (&own, "Cleared alarm", Some(laravel::now().timestamp())),
+        (&other, "Foreign alarm", None),
+    ] {
+        create!(Alarm {
+            workspace_id: setup.workspace.id,
+            device: &setup.device,
+            title,
+            started_at: laravel::now().timestamp(),
+            cleared_at,
+        })
+        .await?;
+    }
 
     let conversation = Conversation::start(&own.user, &own.workspace, "What is there?").await?;
     ask(&app, &own.user, &conversation, "What is there?").await;
@@ -178,6 +194,10 @@ async fn tools_only_reach_the_conversations_workspace(app: Application) -> larav
         "{results}"
     );
     assert!(results.contains("no variable with this ID"), "{results}");
+    assert!(
+        results.contains("Own alarm") && !results.contains("Cleared alarm") && !results.contains("Foreign alarm"),
+        "{results}"
+    );
     assert!(!results.contains("secret-recipient"), "{results}");
     assert!(!results.contains(&own.device.token_hash), "{results}");
 

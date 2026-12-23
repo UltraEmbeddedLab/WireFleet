@@ -26,12 +26,13 @@ const MAX_MESSAGE_LENGTH = 4000;
 const suggestions = [
     'Which devices are offline, and since when?',
     'What changed over the last 24 hours?',
-    'Which triggers and schedules do I have?',
+    'Which alarms were there this week?',
 ];
 
 const activities: Record<string, string> = {
     find_devices: 'Looked up devices',
     read_history: 'Read the history',
+    list_alarms: 'Looked up alarms',
     list_automations: 'Looked up triggers and schedules',
     send_command: 'Prepared a command',
 };

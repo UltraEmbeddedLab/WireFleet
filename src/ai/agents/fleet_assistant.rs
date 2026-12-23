@@ -5,13 +5,16 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::history::{History, Period, Step, Summary};
-use crate::models::{Device, DevicePolicy, Reading, Schedule, Trigger, User, Variable, Workspace};
+use crate::models::{Alarm, Device, DevicePolicy, Reading, Schedule, Trigger, User, Variable, Workspace};
 
 /// How many devices the assistant reads at once, so a large fleet doesn't use up its context.
 const MAX_DEVICES: usize = 25;
 
 /// How many points of a history, or readings of a variable without numbers, the assistant reads.
 const MAX_POINTS: usize = 48;
+
+/// How many alarms the assistant reads at once, the latest ones first.
+const MAX_ALARMS: u64 = 30;
 
 /// Answers a member's questions about the devices of one workspace. Its tools only reach that
 /// workspace, and a command waits until the member approves it.
@@ -53,7 +56,7 @@ impl Agent for FleetAssistant {
     }
 
     fn tools(&self) -> Tools<Self> {
-        ai::tools![find_devices, read_history, list_automations, send_command]
+        ai::tools![find_devices, read_history, list_alarms, list_automations, send_command]
     }
 
     fn stop_when(&self) -> Vec<Stop> {
@@ -183,6 +186,43 @@ async fn read_history(
         "summary": Summary::of(&steps),
         "points": points,
     }))
+}
+
+/// List the workspace's latest alarms: each time the condition of a trigger held, such as a value
+/// above its limit or an offline device.
+#[ai::tool]
+async fn list_alarms(
+    agent: &FleetAssistant,
+    /// Whether to list only the alarms whose condition still holds.
+    only_active: bool,
+) -> laravel::Result<Value> {
+    let mut alarms = Alarm::query().filter(Alarm::workspace_id.eq(agent.workspace.id));
+    if only_active {
+        alarms = alarms.filter(Alarm::cleared_at.is_null());
+    }
+    let found = alarms.clone().count().await?;
+    let alarms = alarms
+        .with(Alarm::device)
+        .order_by(Alarm::started_at.desc())
+        .order_by(Alarm::id.desc())
+        .limit(MAX_ALARMS)
+        .get()
+        .await?;
+    let shown: Vec<Value> = alarms
+        .iter()
+        .map(|alarm| {
+            json!({
+                "device": alarm.device.name,
+                "title": alarm.title,
+                "value": alarm.value,
+                "started_at": alarm.started_at,
+                "cleared_at": alarm.cleared_at,
+                "acknowledged_at": alarm.acknowledged_at,
+            })
+        })
+        .collect();
+
+    Ok(json!({ "now": laravel::now().timestamp(), "found": found, "shown": shown.len(), "alarms": shown }))
 }
 
 /// List the workspace's triggers, which alert about a value or an offline device, and its

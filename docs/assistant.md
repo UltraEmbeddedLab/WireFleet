@@ -37,6 +37,7 @@ Then an owner or admin turns on **Let members use the assistant** in the workspa
 | --- | --- |
 | Find devices | Names, online status, firmware version, and the variables with their latest values, of up to 25 devices at a time |
 | Read history | A variable's average, lowest and highest value over 1 hour to 90 days, or its latest readings |
+| List alarms | The latest 30 alarms: the device, what happened, and when it started, cleared and was acknowledged |
 | List automations | Triggers and schedules, without the email addresses, webhooks and secrets of triggers |
 | Send a command | Sets a variable that accepts commands, once you approve it |
 
