@@ -77,17 +77,21 @@ async fn members_find_devices_by_name_id_tag_and_status(app: Application) -> lar
     let (names, counts) = found("?tag=north&status=offline".to_owned()).await;
     assert_eq!(names, ["Fan"]);
     assert_eq!(counts, json!({ "all": 2, "online": 1, "offline": 1 }));
+    let serial = "0123456789abcdef0123456789abcdef";
+    add(&workspace, serial, &[], None).await?;
     for (query, expected) in [
         ("?search=pump".to_owned(), vec!["Pump 100%"]),
         ("?search=100%25".to_owned(), vec!["Pump 100%"]),
         (format!("?search={}", pump.id), vec!["Pump 100%"]),
         (format!("?search={}", elsewhere.id), vec![]),
+        (format!("?search={serial}"), vec![serial]),
+        ("?tag=NORTH".to_owned(), vec!["Fan", "Pump 100%"]),
         ("?tag=secret".to_owned(), vec![]),
         ("?status=online".to_owned(), vec!["Pump 100%"]),
-        ("?status=offline".to_owned(), vec!["Fan", "Lamp 1000"]),
+        ("?status=offline".to_owned(), vec![serial, "Fan", "Lamp 1000"]),
         (
             "?status=broken&search=+&tag=".to_owned(),
-            vec!["Fan", "Lamp 1000", "Pump 100%"],
+            vec![serial, "Fan", "Lamp 1000", "Pump 100%"],
         ),
     ] {
         assert_eq!(found(query.clone()).await.0, expected, "{query}");

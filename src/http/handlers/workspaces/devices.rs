@@ -53,6 +53,7 @@ pub enum Status {
 pub struct Filters {
     /// Part of a device's name, or its ID.
     search: Option<String>,
+    #[transform(lowercase)]
     tag: Option<String>,
     #[default]
     status: Status,
@@ -64,7 +65,8 @@ impl Filters {
         let mut found = Device::query().filter(Device::workspace_id.eq(workspace_id));
         if let Some(search) = self.search.as_deref().map(str::trim) {
             found = match search.parse::<Uuid>() {
-                Ok(id) => found.filter(Device::id.eq(id)),
+                // Boards may be named by a serial number that looks like an ID...
+                Ok(id) => found.filter(Device::id.eq(id) | Device::name.contains(search)),
                 Err(_) => found.filter(Device::name.contains(search)),
             };
         }

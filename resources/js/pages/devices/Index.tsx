@@ -35,18 +35,7 @@ const statuses: Record<Status, string> = { all: 'All', online: 'Online', offline
 export default function Index({ workspace, devices, counts, tags, filters, canManage }: Props) {
     useLiveUpdates(workspace.id, ['devices', 'counts']);
 
-    const url = (changes: Partial<Filters>) => {
-        const { search, tag, status } = { ...filters, ...changes };
-        const query = new URLSearchParams({
-            ...(search && { search }),
-            ...(tag && { tag }),
-            ...(status !== 'all' && { status }),
-        });
-        return `/workspaces/${workspace.id}/devices${query.size > 0 ? `?${query}` : ''}`;
-    };
-    const show = (changes: Partial<Filters>) =>
-        router.visit(url(changes), { preserveScroll: true, preserveState: true, replace: true });
-
+    const { wanted, want } = useFilters(`/workspaces/${workspace.id}/devices`, filters);
     const isFiltered = Boolean(filters.search || filters.tag || filters.status !== 'all');
     const isEmpty = devices.total === 0 && !isFiltered;
     const addDevice = canManage && (
@@ -74,40 +63,39 @@ export default function Index({ workspace, devices, counts, tags, filters, canMa
             ) : (
                 <>
                     <div className="flex flex-wrap items-center gap-3">
-                        <SearchField value={filters.search ?? ''} onSearch={(search) => show({ search })} />
-                        {(tags.length > 0 || filters.tag) && (
+                        <SearchField value={wanted.search ?? ''} onChange={(search) => want({ search })} />
+                        {(tags.length > 0 || wanted.tag) && (
                             <select
                                 aria-label="Tag"
-                                value={filters.tag ?? ''}
-                                onChange={(event) => show({ tag: event.target.value || null })}
+                                value={wanted.tag ?? ''}
+                                onChange={(event) => want({ tag: event.target.value || null })}
                                 className="h-10 max-w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-900 shadow-xs transition outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
                             >
                                 <option value="">All tags</option>
-                                {[...new Set([...tags, ...(filters.tag ? [filters.tag] : [])])].map((tag) => (
+                                {[...new Set([...tags, ...(wanted.tag ? [wanted.tag] : [])])].map((tag) => (
                                     <option key={tag} value={tag}>
                                         {tag}
                                     </option>
                                 ))}
                             </select>
                         )}
-                        <nav
+                        <div
+                            role="group"
                             aria-label="Devices to show"
                             className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 shadow-xs"
                         >
                             {(Object.keys(statuses) as Status[]).map((status) => (
-                                <Link
+                                <button
                                     key={status}
-                                    href={url({ status })}
-                                    preserveScroll
-                                    preserveState
-                                    replace
-                                    aria-current={status === filters.status ? 'true' : undefined}
-                                    className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${status === filters.status ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}`}
+                                    type="button"
+                                    onClick={() => want({ status })}
+                                    aria-pressed={status === wanted.status}
+                                    className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${status === wanted.status ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}`}
                                 >
                                     {statuses[status]} <span className="tabular-nums opacity-70">{counts[status]}</span>
-                                </Link>
+                                </button>
                             ))}
-                        </nav>
+                        </div>
                     </div>
 
                     {devices.data.length === 0 ? (
@@ -153,27 +141,57 @@ export default function Index({ workspace, devices, counts, tags, filters, canMa
     );
 }
 
-/** Searches shortly after the last key, so it doesn't load a page for every letter. */
-function SearchField({ value, onSearch }: { value: string; onSearch: (search: string) => void }) {
-    const [text, setText] = useState(value);
-    const latest = useRef(onSearch);
-    useEffect(() => {
-        latest.current = onSearch;
-    });
-    useEffect(() => {
-        if (text.trim() === value) return;
-        const timer = window.setTimeout(() => latest.current(text.trim()), 300);
-        return () => window.clearTimeout(timer);
-    }, [text, value]);
+/**
+ * What the page is asked to show. It is ahead of the list while that loads, so a tag picked right
+ * after typing keeps the search.
+ */
+function useFilters(path: string, filters: Filters) {
+    const [wanted, setWanted] = useState(filters);
+    const url = urlOf(path, wanted);
+    const visited = useRef(url);
+    const search = wanted.search?.trim();
+    const searched = useRef(search);
 
+    useEffect(() => {
+        if (url === visited.current) return;
+        // Not a page for every letter...
+        const delay = search === searched.current ? 0 : 300;
+        const timer = window.setTimeout(() => {
+            visited.current = url;
+            searched.current = search;
+            router.visit(url, { preserveScroll: true, preserveState: true, replace: true });
+        }, delay);
+        // Someone who already clicked on something else wants that instead...
+        const unsubscribe = router.on('start', ({ detail: { visit } }) => {
+            if (!visit.async) window.clearTimeout(timer);
+        });
+        return () => {
+            window.clearTimeout(timer);
+            unsubscribe();
+        };
+    }, [url, search]);
+
+    return { wanted, want: (changes: Partial<Filters>) => setWanted((wanted) => ({ ...wanted, ...changes })) };
+}
+
+function urlOf(path: string, { search, tag, status }: Filters) {
+    const query = new URLSearchParams({
+        ...(search?.trim() && { search: search.trim() }),
+        ...(tag && { tag }),
+        ...(status !== 'all' && { status }),
+    });
+    return query.size > 0 ? `${path}?${query}` : path;
+}
+
+function SearchField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
     return (
         <label className="relative min-w-56 flex-1 sm:max-w-sm">
             <span className="sr-only">Search devices</span>
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-400" />
             <input
                 type="search"
-                value={text}
-                onChange={(event) => setText(event.target.value)}
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
                 placeholder="Name or device ID"
                 className="h-10 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-9 text-sm text-zinc-900 shadow-xs transition outline-none placeholder:text-zinc-400 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15"
             />
