@@ -21,7 +21,11 @@ export function useLiveUpdates(workspaceId: number, only: string[], { devices, s
 
     useEffect(() => {
         const source = new EventSource(`/workspaces/${workspaceId}/live`);
-        const reloaders = [reloader(quickProps, COALESCE_MS), reloader(slowProps, SLOW_MS)];
+        // The navigation counts the active alarms, which changed values may have raised...
+        const reloaders = [quickProps, slowProps]
+            .map((props, index) => ({ props, interval: index === 0 ? COALESCE_MS : SLOW_MS }))
+            .filter(({ props }) => props !== '')
+            .map(({ props, interval }) => reloader([...props.split(','), 'auth'], interval));
         const changed = () => reloaders.forEach((reloader) => reloader.changed());
         let lost = false;
 
@@ -37,28 +41,54 @@ export function useLiveUpdates(workspaceId: number, only: string[], { devices, s
             if (lost) changed();
             lost = false;
         });
-        const resume = () => reloaders.forEach((reloader) => reloader.resume());
-        document.addEventListener('visibilitychange', resume);
-        const visits = [
-            router.on('start', ({ detail: { visit } }) => {
-                if (!visit.async) reloaders.forEach((reloader) => reloader.visit(true));
-            }),
-            router.on('finish', ({ detail: { visit } }) => {
-                if (!visit.async) reloaders.forEach((reloader) => reloader.visit(false));
-            }),
-        ];
+        const stop = run(reloaders);
 
         return () => {
             source.close();
-            visits.forEach((unsubscribe) => unsubscribe());
-            document.removeEventListener('visibilitychange', resume);
-            reloaders.forEach((reloader) => reloader.stop());
+            stop();
         };
     }, [workspaceId, deviceIds, quickProps, slowProps]);
 }
 
+/** Reloads the given props again and again, for a page whose visitors get no live updates. */
+export function useRefresh(only: string[], interval: number) {
+    const props = only.join(',');
+
+    useEffect(() => {
+        if (props === '') return;
+        const refreshed = reloader(props.split(','), interval);
+        const timer = window.setInterval(() => refreshed.changed(), interval);
+        const stop = run([refreshed]);
+
+        return () => {
+            window.clearInterval(timer);
+            stop();
+        };
+    }, [props, interval]);
+}
+
+/** Lets reloaders wait for visits and while the page is in the background. */
+function run(reloaders: ReturnType<typeof reloader>[]) {
+    const resume = () => reloaders.forEach((reloader) => reloader.resume());
+    document.addEventListener('visibilitychange', resume);
+    const visits = [
+        router.on('start', ({ detail: { visit } }) => {
+            if (!visit.async) reloaders.forEach((reloader) => reloader.visit(true));
+        }),
+        router.on('finish', ({ detail: { visit } }) => {
+            if (!visit.async) reloaders.forEach((reloader) => reloader.visit(false));
+        }),
+    ];
+
+    return () => {
+        visits.forEach((unsubscribe) => unsubscribe());
+        document.removeEventListener('visibilitychange', resume);
+        reloaders.forEach((reloader) => reloader.stop());
+    };
+}
+
 /** Reloads props after changes, one reload at a time and at least `interval` after the last one. */
-function reloader(props: string, interval: number) {
+function reloader(only: string[], interval: number) {
     let timer: number | undefined;
     let reloadedAt = -Infinity;
     let stale = false;
@@ -71,8 +101,7 @@ function reloader(props: string, interval: number) {
         stale = false;
         reloadedAt = Date.now();
         router.reload({
-            // The navigation counts the active alarms, which changed values may have raised...
-            only: [...props.split(','), 'auth'],
+            only,
             onCancelToken: (token) => (running = token),
             onFinish: () => {
                 running = null;
@@ -87,7 +116,7 @@ function reloader(props: string, interval: number) {
 
     return {
         changed: () => {
-            stale = props !== '';
+            stale = true;
             schedule();
         },
         resume: schedule,

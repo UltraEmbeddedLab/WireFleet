@@ -23,6 +23,7 @@ import { useState, type ReactNode } from 'react';
 
 import Logo from '@/components/Logo';
 import Toast from '@/components/Toast';
+import UpdateNotice from '@/components/UpdateNotice';
 import UserAvatar from '@/components/UserAvatar';
 import WorkspaceAvatar from '@/components/WorkspaceAvatar';
 import type { SharedProps } from '@/types';
@@ -102,6 +103,7 @@ export default function AppLayout({ title, description, breadcrumbs = [], action
             </div>
 
             <Toast />
+            <UpdateNotice />
         </div>
     );
 }

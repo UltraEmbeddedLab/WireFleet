@@ -309,6 +309,32 @@ async fn updates_picked_by_hand_say_nothing_about_a_rollout(app: Application) ->
 }
 
 #[laravel::test]
+async fn an_update_canceled_before_its_turn_does_not_come_back(app: Application) -> laravel::Result<()> {
+    let mut setup = Setup::new(&app, WorkspaceRole::Admin, 3).await?;
+    setup.connect(3).await?;
+    setup.start(&app, "1", "1").await?;
+    assert_eq!(states().await?, [Updating, Waiting, Waiting]);
+
+    let update = format!("/devices/{}/firmware", setup.devices[1].id);
+    app.put(&update)
+        .acting_as(&setup.user)
+        .form([("firmware_id", setup.firmware.id.to_string())])
+        .await
+        .assert_redirect();
+    assert_eq!(states().await?, [Updating, Waiting, Waiting]);
+    app.delete(&update).acting_as(&setup.user).await.assert_redirect();
+    assert_eq!(states().await?, [Updating, Skipped, Waiting]);
+
+    setup.succeeds(1).await?;
+    app.tick("rollouts").await?;
+    assert_eq!(states().await?, [Updated, Skipped, Updating]);
+    let canceled = Device::find_or_fail(setup.devices[1].id).await?;
+    assert_eq!(canceled.firmware_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn open_pages_learn_of_every_change_to_a_rollout(app: Application) -> laravel::Result<()> {
     let setup = Setup::new(&app, WorkspaceRole::Admin, 1).await?;
     let mut changes = app.resolve::<Changes>().await.subscribe();

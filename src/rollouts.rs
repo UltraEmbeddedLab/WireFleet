@@ -27,6 +27,9 @@ const MINUTES_TO_FINISH: i32 = 60;
 /// PostgreSQL takes at most 65,535 values in a statement.
 const DEVICES_PER_INSERT: usize = 5000;
 
+/// The devices a rollout isn't done with.
+const OPEN: [RolloutDeviceState; 2] = [RolloutDeviceState::Waiting, RolloutDeviceState::Updating];
+
 /// How many devices of a rollout are in each state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, db::FromRow)]
 pub struct Tally {
@@ -149,7 +152,7 @@ async fn candidates(workspace: &Workspace, firmware: &Firmware, tag: Option<&str
 /// The devices of a workspace that a rollout still updates.
 async fn taken_devices(workspace: &Workspace) -> laravel::Result<HashSet<Uuid>> {
     let entries = RolloutDevice::query()
-        .filter(RolloutDevice::state.is_in([RolloutDeviceState::Waiting, RolloutDeviceState::Updating]))
+        .filter(RolloutDevice::state.is_in(OPEN))
         .has_where(RolloutDevice::rollout, Rollout::workspace_id.eq(workspace.id))
         .get()
         .await?;
@@ -185,7 +188,7 @@ pub async fn tick() -> laravel::Result<()> {
 /// Moves the rollout on in which a device just finished its update, or failed to.
 pub async fn device_reported(device: &Device) {
     let moved = async {
-        for entry in entries_of(device, vec![RolloutDeviceState::Updating]).await? {
+        for entry in entries_of(device, [RolloutDeviceState::Updating]).await? {
             advance(entry.rollout_id).await?;
         }
         Ok::<_, laravel::Error>(())
@@ -195,27 +198,33 @@ pub async fn device_reported(device: &Device) {
     }
 }
 
-/// Takes a device out of its rollout, since someone canceled its update or picked another firmware.
-/// What it reports from now on says nothing about the rollout, and its turn doesn't come anymore.
+/// Takes a device out of its rollout, since someone picked another firmware for it, or canceled its
+/// update without picking one. What it reports from now on says nothing about the rollout, and its
+/// turn doesn't come anymore.
 pub async fn take_out(device: &Device, picked: Option<&Firmware>) -> laravel::Result<()> {
-    let states = match picked {
-        Some(_) => vec![RolloutDeviceState::Waiting, RolloutDeviceState::Updating],
-        None => vec![RolloutDeviceState::Updating],
-    };
-    for entry in entries_of(device, states.clone()).await? {
+    let canceled = device.firmware_id.filter(|_| picked.is_none());
+    for entry in entries_of(device, OPEN).await? {
         let taken_out = db::transaction(async |_| {
             // The rollout may start the device at this moment...
             let rollout = lock(entry.rollout_id).await?;
-            if picked.is_some_and(|firmware| Some(firmware.id) == rollout.firmware_id) {
-                return Ok(false);
-            }
-            for entry in entries_of(device, states.clone()).await? {
-                if entry.rollout_id == rollout.id {
-                    close(entry, RolloutDeviceState::Skipped, None).await?;
-                }
+            let mut entries = entries_of(device, OPEN).await?;
+            entries.retain(|entry| {
+                entry.rollout_id == rollout.id
+                    && match picked {
+                        Some(firmware) => rollout.firmware_id != Some(firmware.id),
+                        // Its turn may still come in the rollout of another firmware...
+                        None => {
+                            entry.state == RolloutDeviceState::Updating
+                                || canceled.is_some_and(|canceled| rollout.firmware_id == Some(canceled))
+                        }
+                    }
+            });
+            let found = !entries.is_empty();
+            for entry in entries {
+                close(entry, RolloutDeviceState::Skipped, None).await?;
             }
 
-            Ok(true)
+            Ok(found)
         })
         .await?;
         if taken_out {
@@ -227,7 +236,10 @@ pub async fn take_out(device: &Device, picked: Option<&Firmware>) -> laravel::Re
     Ok(())
 }
 
-async fn entries_of(device: &Device, states: Vec<RolloutDeviceState>) -> laravel::Result<Vec<RolloutDevice>> {
+async fn entries_of<const N: usize>(
+    device: &Device,
+    states: [RolloutDeviceState; N],
+) -> laravel::Result<Vec<RolloutDevice>> {
     RolloutDevice::query()
         .filter(RolloutDevice::device_id.eq(device.id) & RolloutDevice::state.is_in(states))
         .get()
