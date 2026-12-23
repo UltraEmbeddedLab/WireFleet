@@ -42,8 +42,9 @@ jobs:
               with:
                   components: rustfmt, clippy
 
+            # A macro includes the migrations, so `cargo fmt` doesn't reach them...
             - name: Check formatting
-              run: cargo fmt --check
+              run: cargo fmt --check && rustfmt --edition 2024 --check database/migrations/*.rs
 
             - uses: Swatinem/rust-cache@v2
               with:

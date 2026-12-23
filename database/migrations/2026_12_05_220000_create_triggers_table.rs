@@ -5,7 +5,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("triggers", |table| {
             table.id();
             table.foreign_uuid("device_id").constrained().cascade_on_delete();
-            table.foreign_id("variable_id").nullable().constrained().cascade_on_delete();
+            table
+                .foreign_id("variable_id")
+                .nullable()
+                .constrained()
+                .cascade_on_delete();
             table.string("condition");
             table.jsonb("threshold").nullable();
             table.integer("offline_minutes").nullable();
