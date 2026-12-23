@@ -168,6 +168,7 @@ function NameForm({ dashboard }: { dashboard: Dashboard }) {
             method="put"
             autoComplete="off"
             options={{ preserveScroll: true }}
+            setDefaultsOnSuccess
             className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-5"
         >
             {({ errors, processing, isDirty }) => (

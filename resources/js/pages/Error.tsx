@@ -25,8 +25,13 @@ const explanations: Record<number, { title: string; text: string }> = {
     503: { title: 'WireFleet is not available', text: 'It is being updated or restarted. Try again in a minute.' },
 };
 
+/** What the framework says when a policy gives no reason. */
+const unexplained = ['This action is unauthorized.', 'Forbidden'];
+
 export default function Error({ error }: Props) {
     const { title, text } = explanations[error.status] ?? { title: error.message, text: 'Go back and try again.' };
+    // A policy often tells why, such as that a workspace needs an owner...
+    const reason = error.status === 403 && !unexplained.includes(error.message) ? error.message : text;
 
     return (
         <div className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-6 text-zinc-900">
@@ -35,7 +40,7 @@ export default function Error({ error }: Props) {
                 <Logo className="size-10" />
                 <div className="flex flex-col gap-2">
                     <h1 className="text-2xl font-semibold tracking-tight text-balance">{title}</h1>
-                    <p className="text-pretty text-zinc-600">{text}</p>
+                    <p className="text-pretty text-zinc-600">{reason}</p>
                 </div>
                 <div className="flex flex-wrap justify-center gap-3">
                     <button

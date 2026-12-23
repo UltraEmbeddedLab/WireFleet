@@ -72,7 +72,7 @@ export default function AppLayout({ title, description, breadcrumbs = [], action
             <Head title={title} />
             <aside
                 id="navigation"
-                className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-zinc-200 bg-white transition-[translate,visibility] lg:visible lg:translate-x-0 ${open ? 'translate-x-0' : 'invisible -translate-x-full'}`}
+                className={`fixed inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-zinc-200 bg-white lg:visible lg:translate-x-0 ${open ? 'translate-x-0 transition-[translate]' : 'invisible -translate-x-full transition-[translate,visibility]'}`}
             >
                 <div className="flex h-16 items-center justify-between px-5">
                     <Link href="/dashboard" className="flex items-center gap-2.5">

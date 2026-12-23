@@ -22,12 +22,16 @@ impl ValidatesRequest for NewPosition {
 pub async fn update(widget: Widget, Valid(input): Valid<NewPosition>) -> laravel::Result<Redirect> {
     let dashboard = Dashboard::find_or_fail(widget.dashboard_id).await?;
     db::transaction(async |_| {
-        // Two people may move widgets at the same moment...
+        // Two people may move widgets at the same moment, and the second needs the first one's order...
+        Dashboard::query()
+            .filter(Dashboard::id.eq(dashboard.id))
+            .lock_for_update()
+            .first()
+            .await?;
         let widgets = dashboard
             .widgets()
             .order_by(Widget::position.asc())
             .order_by(Widget::id.asc())
-            .lock_for_update()
             .get()
             .await?;
         let mut order: Vec<u64> = widgets.iter().map(|widget| widget.id).collect();
