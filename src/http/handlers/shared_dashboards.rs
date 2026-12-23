@@ -58,6 +58,7 @@ pub async fn show(Params(token): Params<String>, Query(filters): Query<Filters>)
     let widgets = dashboard
         .widgets()
         .with(Widget::variable)
+        .order_by(Widget::position.asc())
         .order_by(Widget::id.asc())
         .get()
         .await?;

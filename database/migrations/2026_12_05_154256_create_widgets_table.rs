@@ -10,6 +10,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("title").nullable();
             table.double("min").nullable();
             table.double("max").nullable();
+            table.integer("position").default(0);
             table.timestamps();
 
             table.index(["dashboard_id"]);

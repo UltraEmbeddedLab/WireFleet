@@ -14,6 +14,9 @@ pub struct Widget {
     pub title: Option<String>,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// Its place on the dashboard, from 0. Widgets with the same one follow the order they were added.
+    #[default]
+    pub position: i32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -35,6 +38,17 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            WidgetKind::Value => "value",
+            WidgetKind::Chart => "line chart",
+            WidgetKind::Meter => "meter",
+            WidgetKind::Status => "status",
+            WidgetKind::Switch => "switch",
+            WidgetKind::Input => "input",
+        }
+    }
+
     /// The widget that shows the same without letting anyone change it.
     pub fn read_only(self) -> Self {
         match self {

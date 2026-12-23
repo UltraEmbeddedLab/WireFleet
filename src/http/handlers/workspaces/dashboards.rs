@@ -1,6 +1,6 @@
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 
 use crate::audit;
@@ -13,6 +13,13 @@ use crate::models::{
 #[laravel::input]
 #[validate(authorize(WorkspacePolicy::manage, route("workspace")))]
 pub struct NewDashboard {
+    #[validate(required, max_length(255))]
+    name: String,
+}
+
+#[laravel::input]
+#[validate(authorize(DashboardPolicy::update, route("dashboard")))]
+pub struct DashboardChanges {
     #[validate(required, max_length(255))]
     name: String,
 }
@@ -74,6 +81,7 @@ pub async fn show(
     let widgets = dashboard
         .widgets()
         .with(Widget::variable.with(Variable::device))
+        .order_by(Widget::position.asc())
         .order_by(Widget::id.asc())
         .get()
         .await?;
@@ -110,6 +118,23 @@ pub fn charted_variables(widgets: &[Widget]) -> Vec<u64> {
         .filter(|widget| widget.kind == WidgetKind::Chart)
         .map(|widget| widget.variable_id)
         .collect()
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut dashboard: Dashboard,
+    Valid(input): Valid<DashboardChanges>,
+) -> laravel::Result<Redirect> {
+    let before = dashboard.name.clone();
+    update!(dashboard { name: input.name }).await?;
+
+    let changes = audit::changes([("Name", before, dashboard.name.clone())]);
+    if !changes.is_empty() {
+        let action = Action::DashboardChanged;
+        audit::record(&user, dashboard.workspace_id, action, &dashboard.name, &changes).await?;
+    }
+
+    Ok(redirect!(show, &dashboard))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, dashboard: Dashboard) -> laravel::Result<Redirect> {

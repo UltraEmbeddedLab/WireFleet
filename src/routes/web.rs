@@ -6,7 +6,8 @@ use laravel::routing::resource;
 
 use crate::http::handlers::{
     alarms, conversations, dashboard, dashboards, devices, invitations, new_password, password_reset_link,
-    registration, rollouts, schedules, session, shared_dashboards, templates, triggers, variables, welcome, workspaces,
+    registration, rollouts, schedules, session, shared_dashboards, templates, triggers, variables, welcome, widgets,
+    workspaces,
 };
 
 pub fn routes(route: &mut Router) {
@@ -60,6 +61,7 @@ pub fn routes(route: &mut Router) {
         resource!(templates::template_triggers).shallow();
         resource!(dashboards::sharing).single();
         resource!(dashboards::widgets).shallow();
+        resource!(widgets::position).single();
         resource!(variables::desired_value).single();
         resource!(variables::history).single();
         resource!(variables::readings);

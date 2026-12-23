@@ -357,3 +357,136 @@ async fn members_do_not_share_dashboards(app: Application) -> laravel::Result<()
 
     Ok(())
 }
+
+#[laravel::test]
+async fn managers_edit_dashboards_and_their_widgets(app: Application) -> laravel::Result<()> {
+    let (admin, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let temperature = variable_in(&workspace, ValueType::Float).await?;
+    let relay = variable_in(&workspace, ValueType::Boolean).await?;
+    let foreign = Variable::factory().create().await?;
+    let dashboard = create!(Dashboard::factory() { workspace: &workspace, name: "Greenhous" }).await?;
+    let page = format!("/dashboards/{}", dashboard.id);
+    let widget = create!(dashboard.widgets() { variable: &temperature, kind: WidgetKind::Value }).await?;
+    let edit = |variable: &Variable, fields: &[(&'static str, &'static str)]| {
+        let mut form = vec![("variable_id", variable.id.to_string())];
+        form.extend(fields.iter().map(|(name, value)| (*name, (*value).to_owned())));
+        app.put(format!("/widgets/{}", widget.id)).acting_as(&admin).form(form)
+    };
+
+    app.put(&page)
+        .acting_as(&admin)
+        .form([("name", "Greenhouse")])
+        .await
+        .assert_redirect_to(&page);
+    app.put(&page)
+        .acting_as(&admin)
+        .form([("name", "")])
+        .await
+        .assert_invalid(&["name"]);
+    assert_eq!(Dashboard::find_or_fail(dashboard.id).await?.name, "Greenhouse");
+
+    edit(
+        &temperature,
+        &[("kind", "meter"), ("title", "Air"), ("min", "-10"), ("max", "50")],
+    )
+    .await
+    .assert_redirect_to(&page);
+    let changed = Widget::find_or_fail(widget.id).await?;
+    assert_eq!(
+        (changed.kind, changed.title.as_deref(), changed.min, changed.max),
+        (WidgetKind::Meter, Some("Air"), Some(-10.0), Some(50.0))
+    );
+    edit(&temperature, &[("kind", "meter"), ("min", "50"), ("max", "50")])
+        .await
+        .assert_invalid(&["max"]);
+    edit(&relay, &[("kind", "chart")]).await.assert_invalid(&["kind"]);
+    edit(&foreign, &[("kind", "value")])
+        .await
+        .assert_invalid(&["variable_id"]);
+    edit(&relay, &[("kind", "status")]).await.assert_redirect_to(&page);
+    let changed = Widget::find_or_fail(widget.id).await?;
+    assert_eq!(
+        (changed.kind, changed.title, changed.variable_id),
+        (WidgetKind::Status, None, relay.id)
+    );
+
+    let member = User::factory().create().await?;
+    let role = WorkspaceRole::Member;
+    workspace
+        .members()
+        .attach((&member, joined!(Membership { role })))
+        .await?;
+    for path in [
+        page,
+        format!("/widgets/{}", widget.id),
+        format!("/widgets/{}/position", widget.id),
+    ] {
+        app.put(path)
+            .acting_as(&member)
+            .form([
+                ("name", "Mine"),
+                ("variable_id", &relay.id.to_string()),
+                ("kind", "value"),
+                ("position", "0"),
+            ])
+            .await
+            .assert_forbidden();
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn widgets_move_on_their_dashboard(app: Application) -> laravel::Result<()> {
+    let (admin, workspace) = member_of_workspace(WorkspaceRole::Admin).await?;
+    let variable = variable_in(&workspace, ValueType::Float).await?;
+    let dashboard = create!(Dashboard::factory() {
+        workspace: &workspace,
+        share_token: Some("the-token".to_owned()),
+    })
+    .await?;
+    let page = format!("/dashboards/{}", dashboard.id);
+    for title in ["A", "B", "C"] {
+        app.post(format!("{page}/widgets"))
+            .acting_as(&admin)
+            .form([
+                ("variable_id", variable.id.to_string()),
+                ("kind", "value".to_owned()),
+                ("title", title.to_owned()),
+            ])
+            .await
+            .assert_redirect_to(&page);
+    }
+    let shown = async |order: [&str; 3]| {
+        for visit in [
+            app.get(&page).acting_as(&admin).await,
+            app.get("/shared/the-token").await,
+        ] {
+            let page = visit.assert_inertia();
+            for (index, title) in order.into_iter().enumerate() {
+                page.equals(&format!("widgets.{index}.title"), title);
+            }
+        }
+    };
+    let move_to = async |title: &str, position: &str| -> laravel::Result<()> {
+        let widget = Widget::first_where(Widget::title.eq(Some(title.to_owned())))
+            .await?
+            .or_abort(404)?;
+        app.put(format!("/widgets/{}/position", widget.id))
+            .acting_as(&admin)
+            .form([("position", position)])
+            .await
+            .assert_redirect_to(&page);
+        Ok(())
+    };
+
+    shown(["A", "B", "C"]).await;
+    move_to("C", "0").await?;
+    shown(["C", "A", "B"]).await;
+    move_to("C", "1").await?;
+    shown(["A", "C", "B"]).await;
+    move_to("A", "99").await?;
+    shown(["C", "B", "A"]).await;
+
+    Ok(())
+}

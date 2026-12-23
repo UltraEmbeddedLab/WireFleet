@@ -17,4 +17,5 @@ pub mod triggers;
 pub mod values;
 pub mod variables;
 pub mod welcome;
+pub mod widgets;
 pub mod workspaces;

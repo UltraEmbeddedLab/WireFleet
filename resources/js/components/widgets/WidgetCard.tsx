@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Power, Trash2 } from 'lucide-react';
+import { Power } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { InputControl, SwitchControl } from '@/components/widgets/ControlWidgets';
@@ -10,9 +10,11 @@ interface Props {
     widget: Widget;
     history: History;
     canManage: boolean;
+    /** Buttons that change the widget itself, while someone edits the dashboard. */
+    actions?: ReactNode;
 }
 
-export default function WidgetCard({ widget, history, canManage }: Props) {
+export default function WidgetCard({ widget, history, canManage, actions }: Props) {
     const { variable } = widget;
     const title = widget.title ?? variable.name;
 
@@ -32,21 +34,7 @@ export default function WidgetCard({ widget, history, canManage }: Props) {
                     </span>
                 </>
             }
-            action={
-                canManage && (
-                    <Link
-                        href={`/widgets/${widget.id}`}
-                        method="delete"
-                        as="button"
-                        onBefore={() => confirm(`Remove the widget ${title}?`)}
-                        className="rounded-md p-1.5 text-zinc-500 transition hover:bg-red-50 hover:text-red-600"
-                        aria-label={`Remove ${title}`}
-                        title="Remove widget"
-                    >
-                        <Trash2 className="size-4" />
-                    </Link>
-                )
-            }
+            action={actions}
         >
             {widget.kind === 'switch' && <SwitchControl variable={variable} canControl={canManage} />}
             {widget.kind === 'input' && <InputControl variable={variable} canControl={canManage} />}
